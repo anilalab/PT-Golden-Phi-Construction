@@ -65,11 +65,14 @@ export function useRealtimeComments(targetId: string = 'global') {
     }
   }, [targetId]);
 
-  // Setup WebSocket connection
+  // Setup WebSocket connection with HTTP polling fallback (for Vercel Serverless)
   useEffect(() => {
     fetchCommentsHttp();
+    let wsFailures = 0;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
 
     function connectWs() {
+      if (wsFailures >= 3) return;
       try {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${protocol}//${window.location.host}`;
@@ -77,6 +80,7 @@ export function useRealtimeComments(targetId: string = 'global') {
         socketRef.current = ws;
 
         ws.onopen = () => {
+          wsFailures = 0;
           setIsConnected(true);
           ws.send(JSON.stringify({ type: 'join', targetId }));
         };
@@ -135,8 +139,10 @@ export function useRealtimeComments(targetId: string = 'global') {
 
         ws.onclose = () => {
           setIsConnected(false);
-          // Auto reconnect after 2.5 seconds
-          reconnectTimeoutRef.current = setTimeout(connectWs, 2500);
+          wsFailures += 1;
+          if (wsFailures < 3) {
+            reconnectTimeoutRef.current = setTimeout(connectWs, 2500);
+          }
         };
 
         ws.onerror = () => {
@@ -144,14 +150,26 @@ export function useRealtimeComments(targetId: string = 'global') {
         };
       } catch {
         setIsConnected(false);
+        wsFailures += 1;
       }
     }
 
     connectWs();
+    pollTimer = setInterval(() => {
+      if (
+        !document.hidden &&
+        (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN)
+      ) {
+        fetchCommentsHttp();
+      }
+    }, 15000);
 
     return () => {
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
+      }
+      if (pollTimer) {
+        clearInterval(pollTimer);
       }
       if (socketRef.current) {
         socketRef.current.close();
@@ -269,6 +287,10 @@ export function useRealtimeComments(targetId: string = 'global') {
           targetId,
         })
       );
+    } else {
+      fetch(`/api/comments/${encodeURIComponent(commentId)}/like`, {
+        method: 'POST',
+      }).catch(() => {});
     }
   };
 

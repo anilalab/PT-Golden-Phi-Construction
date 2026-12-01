@@ -27,21 +27,28 @@ import {
   deleteAdminUserFromNeon,
   seedInitialAdminUsersInNeon,
   seedUploadedFilesFromDiskToNeon,
+  saveAdminSessionToNeon,
+  getAdminSessionFromNeon,
+  deleteAdminSessionFromNeon,
+  loadAdminUsersAndHashesFromNeon,
 } from './neonDb.ts';
 import type { NeonAdminUserRow } from './neonDb.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+
 const app = express();
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
+const wss = IS_VERCEL ? null : new WebSocketServer({ server });
 
-// Data storage paths (local cache / fallback when DATABASE_URL is not set)
-const DATA_DIR = path.resolve(__dirname, 'data');
+// Data storage paths (on Vercel use /tmp writable cache + bundled data/ as read-only seed)
+const SEED_DATA_DIR = path.resolve(__dirname, 'data');
+const DATA_DIR = IS_VERCEL ? path.join('/tmp', 'gpc-data') : SEED_DATA_DIR;
 const COMMENTS_FILE = path.join(DATA_DIR, 'comments.json');
 const PROJECTS_FILE = path.join(DATA_DIR, 'projects.json');
 const PROFILE_FILE = path.join(DATA_DIR, 'company_profile.json');
@@ -53,8 +60,12 @@ const ADMIN_USERS_FILE = path.join(DATA_DIR, 'admin_users.json');
 const SYNC_META_FILE = path.join(DATA_DIR, 'sync_meta.json');
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+try {
+  if (!fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  }
+} catch {
+  // Ignore if filesystem is read-only
 }
 
 // Server-side scrypt password verification & session tokens
@@ -100,8 +111,11 @@ const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 function loadAuthHashes() {
   try {
+    const seedAuthFile = path.join(SEED_DATA_DIR, 'auth_users.json');
     if (fs.existsSync(AUTH_USERS_FILE)) {
       customAuthHashes = JSON.parse(fs.readFileSync(AUTH_USERS_FILE, 'utf-8')) || {};
+    } else if (IS_VERCEL && fs.existsSync(seedAuthFile)) {
+      customAuthHashes = JSON.parse(fs.readFileSync(seedAuthFile, 'utf-8')) || {};
     }
   } catch {
     customAuthHashes = {};
@@ -117,6 +131,10 @@ function saveAuthHashes() {
   } catch (err) {
     console.error('Error saving auth hashes:', err);
   }
+}
+
+function hashToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 function hashPasswordScrypt(password: string): string {
@@ -141,14 +159,30 @@ function verifyEnvPasscode(input: string, envPasscode: string): boolean {
   return crypto.timingSafeEqual(digestA, digestB);
 }
 
-function getValidSession(req: express.Request): { email: string; expiresAt: number } | null {
+async function getValidSession(
+  req: express.Request
+): Promise<{ email: string; expiresAt: number } | null> {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const session = token ? activeSessions.get(token) : undefined;
-  if (!session || Date.now() > session.expiresAt) {
-    return null;
+  if (!token) return null;
+
+  const memSession = activeSessions.get(token);
+  if (memSession) {
+    if (Date.now() > memSession.expiresAt) {
+      activeSessions.delete(token);
+      return null;
+    }
+    return memSession;
   }
-  return session;
+
+  if (isNeonConnected()) {
+    const dbSession = await getAdminSessionFromNeon(hashToken(token));
+    if (dbSession) {
+      activeSessions.set(token, dbSession);
+      return dbSession;
+    }
+  }
+  return null;
 }
 
 loadAuthHashes();
@@ -178,12 +212,16 @@ let syncMeta: { hasAdminSync: boolean } = { hasAdminSync: false };
 // Helper local file loaders & savers
 function loadJsonFile(filePath: string, fallback: any) {
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
     if (fs.existsSync(filePath)) {
       const data = fs.readFileSync(filePath, 'utf-8');
       return JSON.parse(data);
+    }
+    if (IS_VERCEL) {
+      const seedPath = path.join(SEED_DATA_DIR, path.basename(filePath));
+      if (fs.existsSync(seedPath)) {
+        const data = fs.readFileSync(seedPath, 'utf-8');
+        return JSON.parse(data);
+      }
     }
   } catch (err) {
     console.warn(`Error reading ${filePath}:`, err);
@@ -232,7 +270,7 @@ async function bootstrapStorage() {
   console.log('[PT GPC] Connected to Neon PostgreSQL database.');
 
   await seedInitialAdminUsersInNeon(adminUsersData, customAuthHashes);
-  await seedUploadedFilesFromDiskToNeon(UPLOADS_DIR);
+  await seedUploadedFilesFromDiskToNeon(IS_VERCEL ? path.join(SEED_DATA_DIR, 'uploads') : UPLOADS_DIR);
 
   const neonData = await loadAllFromNeon();
   if (!neonData) return;
@@ -296,11 +334,38 @@ async function bootstrapStorage() {
   customAuthHashes = { ...customAuthHashes, ...neonData.authHashes };
 }
 
-function markAdminSynced() {
+let bootstrapPromise: Promise<void> | null = null;
+export async function ensureBootstrapped(): Promise<void> {
+  if (!bootstrapPromise) {
+    bootstrapPromise = bootstrapStorage().catch((err) => {
+      console.error('[PT GPC] Bootstrap error:', err);
+    });
+  }
+  await bootstrapPromise;
+}
+
+async function refreshFromNeonIfServerless(): Promise<void> {
+  if (!IS_VERCEL || !isNeonConnected()) return;
+  const neonData = await loadAllFromNeon();
+  if (!neonData) return;
+  projects = neonData.projects;
+  if (neonData.profile) companyProfile = neonData.profile;
+  servicesData = neonData.services;
+  reportsData = neonData.reports;
+  mediaData = neonData.media;
+  comments = neonData.comments;
+  syncMeta = neonData.syncMeta;
+  if (neonData.adminUsers.length > 0) {
+    adminUsersData = neonData.adminUsers;
+  }
+  customAuthHashes = { ...customAuthHashes, ...neonData.authHashes };
+}
+
+async function markAdminSynced() {
   if (!syncMeta.hasAdminSync) {
     syncMeta.hasAdminSync = true;
     saveJsonFile(SYNC_META_FILE, syncMeta);
-    void saveSyncMetaToNeon(syncMeta);
+    await saveSyncMetaToNeon(syncMeta);
   }
 }
 
@@ -308,29 +373,29 @@ function saveComments() {
   saveJsonFile(COMMENTS_FILE, comments);
 }
 
-function saveProjects() {
+async function saveProjects() {
   saveJsonFile(PROJECTS_FILE, projects);
-  void replaceProjectsInNeon(projects);
+  await replaceProjectsInNeon(projects);
 }
 
-function saveProfile() {
+async function saveProfile() {
   saveJsonFile(PROFILE_FILE, companyProfile);
-  void saveProfileToNeon(companyProfile);
+  await saveProfileToNeon(companyProfile);
 }
 
-function saveServices() {
+async function saveServices() {
   saveJsonFile(SERVICES_FILE, servicesData);
-  void replaceServicesInNeon(servicesData);
+  await replaceServicesInNeon(servicesData);
 }
 
-function saveReports() {
+async function saveReports() {
   saveJsonFile(REPORTS_FILE, reportsData);
-  void replaceReportsInNeon(reportsData);
+  await replaceReportsInNeon(reportsData);
 }
 
-function saveMedia() {
+async function saveMedia() {
   saveJsonFile(MEDIA_FILE, mediaData);
-  void replaceMediaInNeon(mediaData);
+  await replaceMediaInNeon(mediaData);
 }
 
 function saveAdminUsersDisk() {
@@ -369,7 +434,8 @@ function broadcastPresence(targetId: string) {
   });
 }
 
-// WebSocket Event Handling
+// WebSocket Event Handling (active in Node server mode)
+if (wss) {
 wss.on('connection', (ws: WebSocket) => {
   const clientMeta: ClientMeta = { ws, targetId: 'all' };
   clients.add(clientMeta);
@@ -524,6 +590,13 @@ wss.on('connection', (ws: WebSocket) => {
     console.warn('WebSocket client error:', err);
   });
 });
+}
+
+// Ensure Neon & disk storage are initialized on every API/upload request (critical for Vercel Serverless)
+app.use(['/api', '/uploads'], async (_req, _res, next) => {
+  await ensureBootstrapped();
+  next();
+});
 
 // Database health endpoint (never exposes secrets)
 app.get('/api/health', (_req, res) => {
@@ -535,11 +608,13 @@ app.get('/api/health', (_req, res) => {
 });
 
 // Real-Time REST Projects API
-app.get('/api/projects', (_req, res) => {
+app.get('/api/projects', async (_req, res) => {
+  await refreshFromNeonIfServerless();
   res.json({ projects });
 });
 
-app.post('/api/projects', (req, res) => {
+app.post('/api/projects', async (req, res) => {
+  await refreshFromNeonIfServerless();
   const newProject = req.body;
   if (!newProject || !newProject.title) {
     return res.status(400).json({ error: 'Nama proyek wajib diisi' });
@@ -556,8 +631,8 @@ app.post('/api/projects', (req, res) => {
   } else {
     projects.unshift(projectItem);
   }
-  saveProjects();
-  markAdminSynced();
+  await saveProjects();
+  await markAdminSynced();
   broadcastToTarget('all', {
     type: 'projects:updated',
     projects,
@@ -565,7 +640,8 @@ app.post('/api/projects', (req, res) => {
   res.status(201).json({ success: true, project: projectItem });
 });
 
-app.put('/api/projects/:id', (req, res) => {
+app.put('/api/projects/:id', async (req, res) => {
+  await refreshFromNeonIfServerless();
   const { id } = req.params;
   const updates = req.body;
   const idx = projects.findIndex((p) => p.id === id);
@@ -577,8 +653,8 @@ app.put('/api/projects/:id', (req, res) => {
       updated_at: new Date().toISOString(),
     };
     projects.unshift(newPrj);
-    saveProjects();
-    markAdminSynced();
+    await saveProjects();
+    await markAdminSynced();
     broadcastToTarget('all', { type: 'projects:updated', projects });
     return res.json({ success: true, project: newPrj });
   }
@@ -587,8 +663,8 @@ app.put('/api/projects/:id', (req, res) => {
     ...updates,
     updated_at: new Date().toISOString(),
   };
-  saveProjects();
-  markAdminSynced();
+  await saveProjects();
+  await markAdminSynced();
   broadcastToTarget('all', {
     type: 'projects:updated',
     projects,
@@ -596,11 +672,12 @@ app.put('/api/projects/:id', (req, res) => {
   res.json({ success: true, project: projects[idx] });
 });
 
-app.delete('/api/projects/:id', (req, res) => {
+app.delete('/api/projects/:id', async (req, res) => {
+  await refreshFromNeonIfServerless();
   const { id } = req.params;
   projects = projects.filter((p) => p.id !== id);
-  saveProjects();
-  markAdminSynced();
+  await saveProjects();
+  await markAdminSynced();
   broadcastToTarget('all', {
     type: 'projects:updated',
     projects,
@@ -608,12 +685,12 @@ app.delete('/api/projects/:id', (req, res) => {
   res.json({ success: true });
 });
 
-app.post('/api/projects/sync', (req, res) => {
+app.post('/api/projects/sync', async (req, res) => {
   const { projects: incomingProjects } = req.body;
   if (Array.isArray(incomingProjects)) {
     projects = incomingProjects;
-    saveProjects();
-    markAdminSynced();
+    await saveProjects();
+    await markAdminSynced();
     broadcastToTarget('all', {
       type: 'projects:updated',
       projects,
@@ -704,7 +781,8 @@ app.use(
 );
 
 // All Data Endpoint
-app.get('/api/all-data', (_req, res) => {
+app.get('/api/all-data', async (_req, res) => {
+  await refreshFromNeonIfServerless();
   res.json({
     databaseMode: isNeonConnected() ? 'neon' : 'local',
     neonConfigured: isNeonConfigured(),
@@ -719,13 +797,14 @@ app.get('/api/all-data', (_req, res) => {
 });
 
 // Company Profile API
-app.get('/api/company-profile', (_req, res) => {
+app.get('/api/company-profile', async (_req, res) => {
+  await refreshFromNeonIfServerless();
   res.json({ profile: companyProfile });
 });
 
-app.post('/api/company-profile', (req, res) => {
+app.post('/api/company-profile', async (req, res) => {
   companyProfile = { ...(companyProfile || {}), ...req.body };
-  saveProfile();
+  await saveProfile();
   broadcastToTarget('all', {
     type: 'profile:updated',
     profile: companyProfile,
@@ -734,14 +813,15 @@ app.post('/api/company-profile', (req, res) => {
 });
 
 // Services API
-app.get('/api/services', (_req, res) => {
+app.get('/api/services', async (_req, res) => {
+  await refreshFromNeonIfServerless();
   res.json({ services: servicesData });
 });
 
-app.post('/api/services', (req, res) => {
+app.post('/api/services', async (req, res) => {
   if (Array.isArray(req.body.services)) {
     servicesData = req.body.services;
-    saveServices();
+    await saveServices();
     broadcastToTarget('all', { type: 'services:updated', services: servicesData });
     return res.json({ success: true, count: servicesData.length });
   }
@@ -749,14 +829,15 @@ app.post('/api/services', (req, res) => {
 });
 
 // Reports API
-app.get('/api/reports', (_req, res) => {
+app.get('/api/reports', async (_req, res) => {
+  await refreshFromNeonIfServerless();
   res.json({ reports: reportsData });
 });
 
-app.post('/api/reports', (req, res) => {
+app.post('/api/reports', async (req, res) => {
   if (Array.isArray(req.body.reports)) {
     reportsData = req.body.reports;
-    saveReports();
+    await saveReports();
     broadcastToTarget('all', { type: 'reports:updated', reports: reportsData });
     return res.json({ success: true, count: reportsData.length });
   }
@@ -764,14 +845,15 @@ app.post('/api/reports', (req, res) => {
 });
 
 // Media API
-app.get('/api/media', (_req, res) => {
+app.get('/api/media', async (_req, res) => {
+  await refreshFromNeonIfServerless();
   res.json({ media: mediaData });
 });
 
-app.post('/api/media', (req, res) => {
+app.post('/api/media', async (req, res) => {
   if (Array.isArray(req.body.media)) {
     mediaData = req.body.media;
-    saveMedia();
+    await saveMedia();
     broadcastToTarget('all', { type: 'media:updated', media: mediaData });
     return res.json({ success: true, count: mediaData.length });
   }
@@ -779,15 +861,17 @@ app.post('/api/media', (req, res) => {
 });
 
 // Admin Users API (never exposes password hashes)
-app.get('/api/admin-users', (_req, res) => {
+app.get('/api/admin-users', async (_req, res) => {
+  await refreshFromNeonIfServerless();
   res.json({ adminUsers: adminUsersData });
 });
 
 app.post('/api/admin-users', async (req, res) => {
-  const session = getValidSession(req);
+  const session = await getValidSession(req);
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
+  await refreshFromNeonIfServerless();
 
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
@@ -828,10 +912,11 @@ app.post('/api/admin-users', async (req, res) => {
 });
 
 app.put('/api/admin-users/:id', async (req, res) => {
-  const session = getValidSession(req);
+  const session = await getValidSession(req);
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
+  await refreshFromNeonIfServerless();
 
   const { id } = req.params;
   const existing = adminUsersData.find((u) => u.id === id);
@@ -881,10 +966,11 @@ app.put('/api/admin-users/:id', async (req, res) => {
 });
 
 app.delete('/api/admin-users/:id', async (req, res) => {
-  const session = getValidSession(req);
+  const session = await getValidSession(req);
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
+  await refreshFromNeonIfServerless();
 
   const { id } = req.params;
   if (adminUsersData.length <= 1) {
@@ -907,7 +993,8 @@ app.delete('/api/admin-users/:id', async (req, res) => {
 });
 
 // REST Comments API routes
-app.get('/api/comments', (req, res) => {
+app.get('/api/comments', async (req, res) => {
+  await refreshFromNeonIfServerless();
   const targetId = req.query.targetId as string;
   if (!targetId || targetId === 'all') {
     return res.json({ comments });
@@ -916,7 +1003,7 @@ app.get('/api/comments', (req, res) => {
   res.json({ comments: filtered });
 });
 
-app.post('/api/comments', (req, res) => {
+app.post('/api/comments', async (req, res) => {
   const { targetId, authorName, authorRole, isOwner, content, rating } = req.body;
   if (!content) {
     return res.status(400).json({ error: 'Komentar tidak boleh kosong' });
@@ -934,7 +1021,7 @@ app.post('/api/comments', (req, res) => {
   };
   comments.unshift(item);
   saveComments();
-  void insertCommentToNeon(item);
+  await insertCommentToNeon(item);
 
   broadcastToTarget(item.targetId, {
     type: 'comment:created',
@@ -944,13 +1031,33 @@ app.post('/api/comments', (req, res) => {
   res.status(201).json({ success: true, comment: item });
 });
 
-app.delete('/api/comments/:id', (req, res) => {
+app.post('/api/comments/:id/like', async (req, res) => {
   const commentId = req.params.id;
+  await refreshFromNeonIfServerless();
+  const target = comments.find((c) => c.id === commentId);
+  if (target) {
+    target.likes = (target.likes || 0) + 1;
+    saveComments();
+  }
+  await likeCommentInNeon(commentId);
+  if (target) {
+    broadcastToTarget(target.targetId, {
+      type: 'comment:updated',
+      targetId: target.targetId,
+      comment: target,
+    });
+  }
+  res.json({ success: true, comment: target || null });
+});
+
+app.delete('/api/comments/:id', async (req, res) => {
+  const commentId = req.params.id;
+  await refreshFromNeonIfServerless();
   const target = comments.find((c) => c.id === commentId);
   const targetId = target ? target.targetId : 'all';
   comments = comments.filter((c) => c.id !== commentId);
   saveComments();
-  void deleteCommentFromNeon(commentId);
+  await deleteCommentFromNeon(commentId);
   broadcastToTarget(targetId, {
     type: 'comment:deleted',
     commentId,
@@ -960,7 +1067,7 @@ app.delete('/api/comments/:id', (req, res) => {
 });
 
 // Server-side Admin Authentication API
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const clientIp = req.ip || 'unknown';
   const now = Date.now();
   const attempt = loginAttempts.get(clientIp);
@@ -979,6 +1086,16 @@ app.post('/api/auth/login', (req, res) => {
       success: false,
       error: 'Email dan kata sandi wajib diisi.',
     });
+  }
+
+  if (isNeonConnected()) {
+    const freshAdmins = await loadAdminUsersAndHashesFromNeon();
+    if (freshAdmins) {
+      if (freshAdmins.adminUsers.length > 0) {
+        adminUsersData = freshAdmins.adminUsers;
+      }
+      customAuthHashes = { ...customAuthHashes, ...freshAdmins.authHashes };
+    }
   }
 
   const matchedUser = adminUsersData.find((u) => u.email.toLowerCase() === email);
@@ -1017,16 +1134,18 @@ app.post('/api/auth/login', (req, res) => {
 
   loginAttempts.delete(clientIp);
   const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = now + 24 * 60 * 60 * 1000;
   activeSessions.set(token, {
     email,
-    expiresAt: now + 24 * 60 * 60 * 1000,
+    expiresAt,
   });
+  await saveAdminSessionToNeon(hashToken(token), email, expiresAt);
 
   return res.json({ success: true, token, email, user: matchedUser || null });
 });
 
 app.post('/api/auth/set-user-password', async (req, res) => {
-  const session = getValidSession(req);
+  const session = await getValidSession(req);
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
@@ -1047,18 +1166,19 @@ app.post('/api/auth/set-user-password', async (req, res) => {
   return res.json({ success: true });
 });
 
-app.post('/api/auth/logout', (req, res) => {
+app.post('/api/auth/logout', async (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   if (token) {
     activeSessions.delete(token);
+    await deleteAdminSessionFromNeon(hashToken(token));
   }
   res.json({ success: true });
 });
 
-// Vite middleware integration
+// Vite middleware integration (only when running standalone Node server, not Vercel Serverless)
 async function startServer() {
-  await bootstrapStorage();
+  await ensureBootstrapped();
 
   const PORT = process.env.PORT || 3000;
 
@@ -1085,6 +1205,11 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-});
+if (!IS_VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+  });
+}
+
+export { app };
+export default app;

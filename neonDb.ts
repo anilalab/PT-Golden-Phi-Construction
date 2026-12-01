@@ -43,9 +43,9 @@ export function getPool(): Pool | null {
     pool = new Pool({
       connectionString: rawDbUrl,
       ssl: isLocalDb ? false : { rejectUnauthorized: true },
-      max: 10,
+      max: 5,
       idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 12000,
+      connectionTimeoutMillis: 15000,
     });
     pool.on('error', (err) => {
       console.error('[Neon DB] Unexpected pool error:', err.message);
@@ -182,9 +182,17 @@ export async function initNeonDatabase(): Promise<boolean> {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS gpc_admin_sessions (
+        token_hash TEXT PRIMARY KEY,
+        email TEXT NOT NULL,
+        expires_at BIGINT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       CREATE INDEX IF NOT EXISTS idx_gpc_projects_published ON gpc_projects(published_status);
       CREATE INDEX IF NOT EXISTS idx_gpc_comments_target ON gpc_comments(target_id);
       CREATE INDEX IF NOT EXISTS idx_gpc_reports_period ON gpc_reports(year, month);
+      CREATE INDEX IF NOT EXISTS idx_gpc_sessions_expires ON gpc_admin_sessions(expires_at);
     `);
 
     neonConnected = true;
@@ -803,5 +811,90 @@ export async function seedUploadedFilesFromDiskToNeon(uploadsDir: string): Promi
     }
   } catch (err) {
     console.error('[Neon DB] Error migrating disk uploads:', err);
+  }
+}
+
+export async function saveAdminSessionToNeon(
+  tokenHash: string,
+  email: string,
+  expiresAt: number
+): Promise<void> {
+  const db = getPool();
+  if (!db || !neonConnected) return;
+  try {
+    await db.query(
+      `INSERT INTO gpc_admin_sessions (token_hash, email, expires_at)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (token_hash) DO UPDATE SET email = EXCLUDED.email, expires_at = EXCLUDED.expires_at`,
+      [tokenHash, email.trim().toLowerCase(), expiresAt]
+    );
+  } catch (err) {
+    console.error('[Neon DB] Error saving admin session:', err);
+  }
+}
+
+export async function getAdminSessionFromNeon(
+  tokenHash: string
+): Promise<{ email: string; expiresAt: number } | null> {
+  const db = getPool();
+  if (!db || !neonConnected) return null;
+  try {
+    const res = await db.query(
+      'SELECT email, expires_at FROM gpc_admin_sessions WHERE token_hash = $1',
+      [tokenHash]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    const expiresAt = Number(row.expires_at);
+    if (Date.now() > expiresAt) {
+      await db.query('DELETE FROM gpc_admin_sessions WHERE token_hash = $1', [tokenHash]);
+      return null;
+    }
+    return { email: String(row.email), expiresAt };
+  } catch (err) {
+    console.error('[Neon DB] Error reading admin session:', err);
+    return null;
+  }
+}
+
+export async function deleteAdminSessionFromNeon(tokenHash: string): Promise<void> {
+  const db = getPool();
+  if (!db || !neonConnected) return;
+  try {
+    await db.query('DELETE FROM gpc_admin_sessions WHERE token_hash = $1', [tokenHash]);
+  } catch (err) {
+    console.error('[Neon DB] Error deleting admin session:', err);
+  }
+}
+
+export async function loadAdminUsersAndHashesFromNeon(): Promise<{
+  adminUsers: NeonAdminUserRow[];
+  authHashes: Record<string, string>;
+} | null> {
+  const db = getPool();
+  if (!db || !neonConnected) return null;
+  try {
+    const res = await db.query(
+      'SELECT id, email, name, role, status, password_hash, created_at FROM gpc_admin_users ORDER BY created_at ASC'
+    );
+    const adminUsers: NeonAdminUserRow[] = [];
+    const authHashes: Record<string, string> = {};
+    for (const r of res.rows) {
+      adminUsers.push({
+        id: r.id,
+        email: r.email,
+        name: r.name,
+        role: r.role,
+        status: r.status,
+        created_at: r.created_at,
+      });
+      if (r.password_hash) {
+        authHashes[String(r.email).toLowerCase()] = r.password_hash;
+      }
+    }
+    return { adminUsers, authHashes };
+  } catch (err) {
+    console.error('[Neon DB] Error loading admin users:', err);
+    return null;
   }
 }

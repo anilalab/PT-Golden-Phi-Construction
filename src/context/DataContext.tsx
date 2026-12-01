@@ -519,13 +519,55 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
     };
 
+    let wsConnected = false;
+    let wsFailures = 0;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+    const pollServerData = async () => {
+      if (!isMounted || wsConnected || document.hidden) return;
+      try {
+        const res = await fetch('/api/all-data');
+        if (!res.ok || !isMounted) return;
+        const serverData = await res.json();
+        if (serverData.databaseMode === 'neon' || serverData.databaseMode === 'local') {
+          setDatabaseMode(serverData.databaseMode);
+        }
+        if (serverData.hasAdminSync && Array.isArray(serverData.projects) && serverData.projects.length > 0) {
+          projectsRef.current = serverData.projects;
+          setProjects(serverData.projects);
+        }
+        if (Array.isArray(serverData.media) && serverData.media.length > 0) {
+          mediaRef.current = serverData.media;
+          setMediaImages(serverData.media);
+        }
+        if (Array.isArray(serverData.services) && serverData.services.length > 0) {
+          servicesRef.current = serverData.services;
+          setServices(serverData.services);
+        }
+        if (Array.isArray(serverData.reports) && serverData.reports.length > 0) {
+          reportsRef.current = serverData.reports;
+          setReports(serverData.reports);
+        }
+        if (serverData.profile) {
+          setCompanyProfile((prev) => ({ ...prev, ...serverData.profile }));
+        }
+        if (Array.isArray(serverData.adminUsers) && serverData.adminUsers.length > 0) {
+          setAdminUsers(serverData.adminUsers);
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    };
+
     const connectWebSocket = () => {
-      if (!isMounted) return;
+      if (!isMounted || wsFailures >= 3) return;
       try {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         ws = new WebSocket(`${protocol}//${window.location.host}`);
 
         ws.onopen = () => {
+          wsConnected = true;
+          wsFailures = 0;
           ws?.send(JSON.stringify({ type: 'join', targetId: 'all' }));
         };
 
@@ -562,21 +604,33 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         };
 
         ws.onclose = () => {
-          if (isMounted) {
+          const wasConnected = wsConnected;
+          wsConnected = false;
+          if (!wasConnected) {
+            wsFailures += 1;
+          }
+          if (isMounted && wsFailures < 3) {
             reconnectTimer = setTimeout(connectWebSocket, 3000);
           }
         };
+
+        ws.onerror = () => {
+          wsConnected = false;
+        };
       } catch {
-        // Ignore WS connection error
+        wsConnected = false;
+        wsFailures += 1;
       }
     };
 
     bootstrapPersistence();
     connectWebSocket();
+    pollTimer = setInterval(pollServerData, 15000);
 
     return () => {
       isMounted = false;
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pollTimer) clearInterval(pollTimer);
       if (ws) ws.close();
     };
   }, []);
@@ -1199,26 +1253,27 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       };
     }
 
-    // 1. Supabase Auth if connected
+    // 1. Try Supabase Auth if configured (fall through to server/Neon auth if it fails)
     const client = getSupabaseClient();
     if (client && isLiveSupabase) {
-      const { data, error } = await client.auth.signInWithPassword({
-        email: normalizedEmail,
-        password: pass,
-      });
-      if (error) {
-        return { success: false, error: error.message };
-      }
-      if (data.user) {
-        const userObj: AdminUser = {
-          id: data.user.id,
-          email: data.user.email || normalizedEmail,
-          role: 'admin',
-          name: data.user.user_metadata?.full_name || 'Admin GPC',
-        };
-        setCurrentUser(userObj);
-        notify('Login berhasil! Selamat datang di Dashboard GPC.', 'success');
-        return { success: true };
+      try {
+        const { data } = await client.auth.signInWithPassword({
+          email: normalizedEmail,
+          password: pass,
+        });
+        if (data?.user) {
+          const userObj: AdminUser = {
+            id: data.user.id,
+            email: data.user.email || normalizedEmail,
+            role: 'admin',
+            name: data.user.user_metadata?.full_name || 'Admin GPC',
+          };
+          setCurrentUser(userObj);
+          notify('Login berhasil! Selamat datang di Dashboard GPC.', 'success');
+          return { success: true };
+        }
+      } catch {
+        // Fall through to server / Neon authentication
       }
     }
 
@@ -1234,7 +1289,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       };
     }
 
-    // 3. Verify credentials strictly on the server (scrypt hash verification)
+    // 3. Verify credentials strictly on the server (scrypt hash verification + Neon DB)
     try {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
@@ -1242,8 +1297,8 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         body: JSON.stringify({ email: normalizedEmail, password: pass }),
       });
 
-      const result = await response.json().catch(() => ({ success: false }));
-      if (response.ok && result.success) {
+      const result = await response.json().catch(() => null);
+      if (response.ok && result?.success) {
         if (result.token) {
           setAuthToken(result.token);
         }
@@ -1272,7 +1327,11 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
       return {
         success: false,
-        error: result.error || 'Email atau kata sandi tidak sesuai.',
+        error:
+          result?.error ||
+          (response.status === 404
+            ? 'Endpoint login server tidak ditemukan (404).'
+            : 'Email atau kata sandi tidak sesuai.'),
       };
     } catch {
       return {
