@@ -105,7 +105,7 @@ export const AdminReports: React.FC = () => {
     setPublishedStatus('Published');
     setDocName(`GPC-Laporan-${MONTH_NAMES[currMonth - 1]}-${currYear}.pdf`);
     setDocUrl('#');
-    setImages(['/src/assets/images/hero_luxury_modern_mansion_1791637147192.jpg']);
+    setImages(['/images/hero_luxury_modern_mansion_1791637147192.jpg']);
     setIsModalOpen(true);
   };
 

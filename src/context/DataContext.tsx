@@ -15,9 +15,15 @@ import {
   INITIAL_MEDIA_IMAGES,
   INITIAL_ADMIN_USERS,
 } from '../lib/initialData';
-import { getSupabaseClient, getSupabaseConfig } from '../lib/supabaseClient';
-import { idbGet, idbSet } from '../utils/localDb';
-import { offloadProjectImagesToServer, uploadBase64ToServer } from '../utils/imageUploadService';
+import {
+  offloadProjectImagesToServer,
+  normalizeStaticImagePath,
+} from '../utils/imageUploadService';
+import {
+  setInMemoryAuthToken,
+  getInMemoryAuthToken,
+  getAuthHeaders,
+} from '../utils/authSession';
 
 interface NotificationState {
   type: 'success' | 'error' | 'info';
@@ -61,143 +67,50 @@ interface DataContextType {
 
 const DataContext = createContext<DataContextType | undefined>(undefined);
 
-const STORAGE_KEYS = {
-  PROFILE: 'gpc_company_profile',
-  PROJECTS: 'gpc_projects',
-  SERVICES: 'gpc_services',
-  REPORTS: 'gpc_reports',
-  MEDIA: 'gpc_media_images',
-  ADMINS: 'gpc_admin_users',
-  USER: 'gpc_current_user',
-};
+function sanitizeProjects(list: Project[]): Project[] {
+  return list.map((p) => {
+    const cover = normalizeStaticImagePath(p.cover_image);
+    const cleanGallery = Array.from(
+      new Set((p.gallery_images || []).map((g) => normalizeStaticImagePath(g)).filter(Boolean))
+    );
+    const finalGallery = cleanGallery.length > 0 ? cleanGallery : cover ? [cover] : [];
+    return {
+      ...p,
+      cover_image: cover,
+      gallery_images: finalGallery,
+      ...(p.before_image ? { before_image: normalizeStaticImagePath(p.before_image) } : {}),
+      ...(p.progress_image ? { progress_image: normalizeStaticImagePath(p.progress_image) } : {}),
+      ...(p.after_image ? { after_image: normalizeStaticImagePath(p.after_image) } : {}),
+    };
+  });
+}
+
+function sanitizeAdminUsers(list: AdminUser[]): AdminUser[] {
+  return list.map((u) => {
+    const { password: _removedPassword, ...rest } = u;
+    return rest.name === 'Ir. Hendra Pratama' ||
+      rest.name === 'Ir. Hendra Pratama (Direktur Utama)'
+      ? { ...rest, name: 'Bapak Iryanto' }
+      : rest;
+  });
+}
 
 export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [notification, setNotification] = useState<NotificationState | null>(null);
-  const [isLiveSupabase, setIsLiveSupabase] = useState<boolean>(false);
-  const [databaseMode, setDatabaseMode] = useState<'neon' | 'local'>('local');
+  const isLiveSupabase = false;
+  const [databaseMode, setDatabaseMode] = useState<'neon' | 'local'>('neon');
 
-  // Initialize state with local storage or defaults
-  const [companyProfile, setCompanyProfile] = useState<CompanyProfile>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.PROFILE);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return {
-          ...INITIAL_COMPANY_PROFILE,
-          ...parsed,
-          history: INITIAL_COMPANY_PROFILE.history,
-          vision: INITIAL_COMPANY_PROFILE.vision,
-          mission: INITIAL_COMPANY_PROFILE.mission,
-          why_us: INITIAL_COMPANY_PROFILE.why_us,
-          core_values: INITIAL_COMPANY_PROFILE.why_us,
-          clients: INITIAL_COMPANY_PROFILE.clients,
-        };
-      }
-      return INITIAL_COMPANY_PROFILE;
-    } catch {
-      return INITIAL_COMPANY_PROFILE;
-    }
-  });
+  const [companyProfile, setCompanyProfile] = useState<CompanyProfile>(INITIAL_COMPANY_PROFILE);
+  const [projects, setProjects] = useState<Project[]>(INITIAL_PROJECTS);
+  const [services, setServices] = useState<ServiceItem[]>(INITIAL_SERVICES);
+  const [reports, setReports] = useState<Report[]>(INITIAL_REPORTS);
+  const [mediaImages, setMediaImages] = useState<MediaImage[]>(INITIAL_MEDIA_IMAGES);
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>(INITIAL_ADMIN_USERS);
 
-  const hasLocalProjectsOnBoot = useRef<boolean>(false);
-
-  const [projects, setProjects] = useState<Project[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.PROJECTS);
-      if (saved) {
-        const parsed: Project[] = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          hasLocalProjectsOnBoot.current = true;
-          return parsed.map((p) => {
-            const cleanGallery = Array.from(new Set((p.gallery_images || []).filter(Boolean)));
-            const finalGallery =
-              cleanGallery.length > 0
-                ? cleanGallery
-                : p.cover_image
-                ? [p.cover_image]
-                : [];
-            return {
-              ...p,
-              gallery_images: finalGallery,
-            };
-          });
-        }
-      }
-      return INITIAL_PROJECTS;
-    } catch {
-      return INITIAL_PROJECTS;
-    }
-  });
-
-  const [services, setServices] = useState<ServiceItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.SERVICES);
-      return saved ? JSON.parse(saved) : INITIAL_SERVICES;
-    } catch {
-      return INITIAL_SERVICES;
-    }
-  });
-
-  const [reports, setReports] = useState<Report[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.REPORTS);
-      return saved ? JSON.parse(saved) : INITIAL_REPORTS;
-    } catch {
-      return INITIAL_REPORTS;
-    }
-  });
-
-  const [mediaImages, setMediaImages] = useState<MediaImage[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.MEDIA);
-      return saved ? JSON.parse(saved) : INITIAL_MEDIA_IMAGES;
-    } catch {
-      return INITIAL_MEDIA_IMAGES;
-    }
-  });
-
-  const [adminUsers, setAdminUsers] = useState<AdminUser[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.ADMINS);
-      if (saved) {
-        const parsed: AdminUser[] = JSON.parse(saved);
-        return parsed.map((u) => {
-          const { password: _removedPassword, ...rest } = u;
-          return rest.name === 'Ir. Hendra Pratama' ||
-            rest.name === 'Ir. Hendra Pratama (Direktur Utama)'
-            ? { ...rest, name: 'Bapak Iryanto' }
-            : rest;
-        });
-      }
-      return INITIAL_ADMIN_USERS;
-    } catch {
-      return INITIAL_ADMIN_USERS;
-    }
-  });
-
-  // In-memory session Bearer token (never persisted to localStorage)
+  // In-memory session state only (no localStorage/sessionStorage)
   const [authToken, setAuthToken] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
 
-  const [currentUser, setCurrentUser] = useState<AdminUser | null>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.USER);
-      if (saved) {
-        const parsed: AdminUser = JSON.parse(saved);
-        if (
-          parsed.name === 'Ir. Hendra Pratama' ||
-          parsed.name === 'Ir. Hendra Pratama (Direktur Utama)'
-        ) {
-          return { ...parsed, name: 'Bapak Iryanto' };
-        }
-        return parsed;
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  });
-
-  // Live refs to prevent stale closures during multi-file uploads
   const projectsRef = useRef<Project[]>(projects);
   const mediaRef = useRef<MediaImage[]>(mediaImages);
   const reportsRef = useRef<Report[]>(reports);
@@ -226,293 +139,60 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }, 4500);
   };
 
-  // Persist to IndexedDB (unlimited capacity) AND LocalStorage (lightweight cache)
-  useEffect(() => {
-    idbSet(STORAGE_KEYS.PROFILE, companyProfile);
-    try {
-      localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(companyProfile));
-    } catch (e) {
-      console.warn('Storage quota error', e);
-    }
-  }, [companyProfile]);
-
-  useEffect(() => {
-    idbSet(STORAGE_KEYS.PROJECTS, projects);
-    try {
-      localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(projects));
-    } catch (e) {
-      console.warn('Storage quota error (using IndexedDB + Server)', e);
-    }
-  }, [projects]);
-
-  useEffect(() => {
-    idbSet(STORAGE_KEYS.SERVICES, services);
-    try {
-      localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(services));
-    } catch (e) {
-      console.warn('Storage quota error', e);
-    }
-  }, [services]);
-
-  useEffect(() => {
-    idbSet(STORAGE_KEYS.REPORTS, reports);
-    try {
-      localStorage.setItem(STORAGE_KEYS.REPORTS, JSON.stringify(reports));
-    } catch (e) {
-      console.warn('Storage quota error', e);
-    }
-  }, [reports]);
-
-  useEffect(() => {
-    idbSet(STORAGE_KEYS.MEDIA, mediaImages);
-    try {
-      localStorage.setItem(STORAGE_KEYS.MEDIA, JSON.stringify(mediaImages));
-    } catch (e) {
-      console.warn('Storage quota error (using IndexedDB + Server)', e);
-    }
-  }, [mediaImages]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.ADMINS, JSON.stringify(adminUsers));
-    } catch (e) {
-      console.warn('Storage quota error', e);
-    }
-  }, [adminUsers]);
-
-  useEffect(() => {
-    if (currentUser) {
-      localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(currentUser));
-    } else {
-      localStorage.removeItem(STORAGE_KEYS.USER);
-    }
-  }, [currentUser]);
-
-  // Helper: offload any base64 images inside projects/media/reports to server /uploads/ files
-  const migrateBase64AndSyncToServer = async (
-    sourceProjects: Project[],
-    sourceMedia: MediaImage[],
-    sourceReports: Report[] = reportsRef.current
-  ) => {
-    let changedProjects = false;
-    const offloadedProjects: Project[] = [];
-    for (const p of sourceProjects) {
-      const hasBase64 =
-        p.cover_image?.startsWith('data:image/') ||
-        p.before_image?.startsWith('data:image/') ||
-        p.progress_image?.startsWith('data:image/') ||
-        p.after_image?.startsWith('data:image/') ||
-        (p.gallery_images || []).some((g) => g?.startsWith('data:image/'));
-
-      if (hasBase64) {
-        const cleaned = await offloadProjectImagesToServer(p);
-        offloadedProjects.push(cleaned);
-        changedProjects = true;
-      } else {
-        offloadedProjects.push(p);
-      }
-    }
-
-    let changedMedia = false;
-    const offloadedMedia: MediaImage[] = [];
-    for (const m of sourceMedia) {
-      if (m.url?.startsWith('data:image/')) {
-        const url = await uploadBase64ToServer(m.url, m.name);
-        if (url !== m.url) changedMedia = true;
-        offloadedMedia.push({ ...m, url });
-      } else {
-        offloadedMedia.push(m);
-      }
-    }
-
-    let changedReports = false;
-    const offloadedReports: Report[] = [];
-    for (const r of sourceReports) {
-      if (r.images?.some((img) => img?.startsWith('data:image/'))) {
-        const nextImgs: string[] = [];
-        for (let i = 0; i < r.images.length; i++) {
-          const img = r.images[i];
-          if (img?.startsWith('data:image/')) {
-            const url = await uploadBase64ToServer(img, `${r.id}-img-${i + 1}`);
-            if (url !== img) changedReports = true;
-            nextImgs.push(url);
-          } else if (img) {
-            nextImgs.push(img);
-          }
-        }
-        offloadedReports.push({ ...r, images: nextImgs });
-      } else {
-        offloadedReports.push(r);
-      }
-    }
-
-    if (changedProjects) {
-      projectsRef.current = offloadedProjects;
-      setProjects(offloadedProjects);
-    }
-    if (changedMedia) {
-      mediaRef.current = offloadedMedia;
-      setMediaImages(offloadedMedia);
-    }
-    if (changedReports) {
-      reportsRef.current = offloadedReports;
-      setReports(offloadedReports);
-    }
-
-    // Push full current data to server so public web & other devices stay in sync
-    try {
-      await fetch('/api/projects/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projects: offloadedProjects }),
-      });
-      await fetch('/api/media', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ media: offloadedMedia }),
-      });
-      if (changedReports) {
-        await fetch('/api/reports', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reports: offloadedReports }),
-        });
-      }
-    } catch (err) {
-      console.warn('Server sync warning:', err);
-    }
-  };
-
-  // Hydrate from IndexedDB & Server + Real-Time WebSocket synchronization
+  // Hydrate directly from Neon DB backend & subscribe to real-time WebSocket updates
   useEffect(() => {
     let isMounted = true;
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const getLatestUpdateMs = (items: Array<{ updated_at?: string; created_at?: string }>) => {
-      let maxMs = 0;
-      for (const item of items) {
-        const ts = Date.parse(item.updated_at || item.created_at || '');
-        if (!Number.isNaN(ts) && ts > maxMs) maxMs = ts;
+    const applyServerPayload = (serverData: any) => {
+      if (!serverData || !isMounted) return;
+      if (serverData.databaseMode === 'neon' || serverData.databaseMode === 'local') {
+        setDatabaseMode(serverData.databaseMode);
       }
-      return maxMs;
+      if (Array.isArray(serverData.adminUsers) && serverData.adminUsers.length > 0) {
+        setAdminUsers(sanitizeAdminUsers(serverData.adminUsers));
+      }
+      if (Array.isArray(serverData.projects) && serverData.projects.length > 0) {
+        const clean = sanitizeProjects(serverData.projects);
+        projectsRef.current = clean;
+        setProjects(clean);
+      }
+      if (Array.isArray(serverData.media) && serverData.media.length > 0) {
+        const cleanMedia = serverData.media.map((m: MediaImage) => ({
+          ...m,
+          url: normalizeStaticImagePath(m.url),
+        }));
+        mediaRef.current = cleanMedia;
+        setMediaImages(cleanMedia);
+      }
+      if (Array.isArray(serverData.services) && serverData.services.length > 0) {
+        const cleanServices = serverData.services.map((s: ServiceItem) => ({
+          ...s,
+          image_url: normalizeStaticImagePath(s.image_url),
+        }));
+        servicesRef.current = cleanServices;
+        setServices(cleanServices);
+      }
+      if (Array.isArray(serverData.reports) && serverData.reports.length > 0) {
+        const cleanReports = serverData.reports.map((r: Report) => ({
+          ...r,
+          images: (r.images || []).map((img) => normalizeStaticImagePath(img)).filter(Boolean),
+        }));
+        reportsRef.current = cleanReports;
+        setReports(cleanReports);
+      }
+      if (serverData.profile) {
+        setCompanyProfile((prev) => ({ ...prev, ...serverData.profile }));
+      }
     };
 
-    const bootstrapPersistence = async () => {
-      // 1. Recover from IndexedDB if missing in localStorage OR newer (e.g. if localStorage hit 5MB quota earlier)
-      const [idbProjects, idbMedia, idbReports, idbServices] = await Promise.all([
-        idbGet<Project[]>(STORAGE_KEYS.PROJECTS),
-        idbGet<MediaImage[]>(STORAGE_KEYS.MEDIA),
-        idbGet<Report[]>(STORAGE_KEYS.REPORTS),
-        idbGet<ServiceItem[]>(STORAGE_KEYS.SERVICES),
-      ]);
-
-      if (!isMounted) return;
-
-      if (idbProjects && idbProjects.length > 0) {
-        const idbNewer = getLatestUpdateMs(idbProjects) > getLatestUpdateMs(projectsRef.current);
-        if (!hasLocalProjectsOnBoot.current || idbNewer) {
-          projectsRef.current = idbProjects;
-          setProjects(idbProjects);
-          hasLocalProjectsOnBoot.current = true;
-        }
-      }
-      if (idbMedia && idbMedia.length > 0 && (!localStorage.getItem(STORAGE_KEYS.MEDIA) || idbMedia.length > mediaRef.current.length)) {
-        mediaRef.current = idbMedia;
-        setMediaImages(idbMedia);
-      }
-      if (idbReports && idbReports.length > 0 && (!localStorage.getItem(STORAGE_KEYS.REPORTS) || getLatestUpdateMs(idbReports) > getLatestUpdateMs(reportsRef.current))) {
-        reportsRef.current = idbReports;
-        setReports(idbReports);
-      }
-      if (idbServices && idbServices.length > 0 && !localStorage.getItem(STORAGE_KEYS.SERVICES)) {
-        servicesRef.current = idbServices;
-        setServices(idbServices);
-      }
-
-      // 2. Fetch server state
+    const bootstrapFromServer = async () => {
       try {
         const res = await fetch('/api/all-data');
         if (res.ok && isMounted) {
           const serverData = await res.json();
-          if (serverData.databaseMode === 'neon' || serverData.databaseMode === 'local') {
-            setDatabaseMode(serverData.databaseMode);
-          }
-
-          if (Array.isArray(serverData.adminUsers) && serverData.adminUsers.length > 0) {
-            const sanitizedAdmins: AdminUser[] = serverData.adminUsers.map((u: AdminUser) => {
-              const { password: _removed, ...rest } = u;
-              return rest.name === 'Ir. Hendra Pratama' ||
-                rest.name === 'Ir. Hendra Pratama (Direktur Utama)'
-                ? { ...rest, name: 'Bapak Iryanto' }
-                : rest;
-            });
-            setAdminUsers(sanitizedAdmins);
-          }
-
-          if (serverData.hasAdminSync && Array.isArray(serverData.projects) && serverData.projects.length > 0) {
-            // Check if local still has un-uploaded base64 images; if not, accept authoritative server state
-            const localHasBase64 =
-              projectsRef.current.some(
-                (p) =>
-                  p.cover_image?.startsWith('data:image/') ||
-                  p.before_image?.startsWith('data:image/') ||
-                  p.progress_image?.startsWith('data:image/') ||
-                  p.after_image?.startsWith('data:image/') ||
-                  (p.gallery_images || []).some((g) => g?.startsWith('data:image/'))
-              ) ||
-              mediaRef.current.some((m) => m.url?.startsWith('data:image/')) ||
-              reportsRef.current.some((r) => r.images?.some((img) => img?.startsWith('data:image/')));
-
-            if (localHasBase64) {
-              await migrateBase64AndSyncToServer(projectsRef.current, mediaRef.current, reportsRef.current);
-            } else {
-              projectsRef.current = serverData.projects;
-              setProjects(serverData.projects);
-              if (Array.isArray(serverData.media) && serverData.media.length > 0) {
-                mediaRef.current = serverData.media;
-                setMediaImages(serverData.media);
-              }
-            }
-          } else if (hasLocalProjectsOnBoot.current) {
-            // Browser holds the user's real local projects; migrate base64 & upload to server!
-            await migrateBase64AndSyncToServer(projectsRef.current, mediaRef.current, reportsRef.current);
-          } else if (Array.isArray(serverData.projects) && serverData.projects.length > 0) {
-            projectsRef.current = serverData.projects;
-            setProjects(serverData.projects);
-          }
-
-          if (Array.isArray(serverData.services) && serverData.services.length > 0) {
-            servicesRef.current = serverData.services;
-            setServices(serverData.services);
-          } else if (servicesRef.current.length > 0) {
-            fetch('/api/services', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ services: servicesRef.current }),
-            }).catch(() => {});
-          }
-
-          if (Array.isArray(serverData.reports) && serverData.reports.length > 0) {
-            reportsRef.current = serverData.reports;
-            setReports(serverData.reports);
-          } else if (reportsRef.current.length > 0) {
-            fetch('/api/reports', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ reports: reportsRef.current }),
-            }).catch(() => {});
-          }
-
-          if (serverData.profile) {
-            setCompanyProfile((prev) => ({ ...prev, ...serverData.profile }));
-          } else {
-            fetch('/api/company-profile', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(companyProfile),
-            }).catch(() => {});
-          }
+          applyServerPayload(serverData);
         }
       } catch (err) {
         console.warn('Gagal mengambil data awal dari server:', err);
@@ -529,31 +209,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         const res = await fetch('/api/all-data');
         if (!res.ok || !isMounted) return;
         const serverData = await res.json();
-        if (serverData.databaseMode === 'neon' || serverData.databaseMode === 'local') {
-          setDatabaseMode(serverData.databaseMode);
-        }
-        if (serverData.hasAdminSync && Array.isArray(serverData.projects) && serverData.projects.length > 0) {
-          projectsRef.current = serverData.projects;
-          setProjects(serverData.projects);
-        }
-        if (Array.isArray(serverData.media) && serverData.media.length > 0) {
-          mediaRef.current = serverData.media;
-          setMediaImages(serverData.media);
-        }
-        if (Array.isArray(serverData.services) && serverData.services.length > 0) {
-          servicesRef.current = serverData.services;
-          setServices(serverData.services);
-        }
-        if (Array.isArray(serverData.reports) && serverData.reports.length > 0) {
-          reportsRef.current = serverData.reports;
-          setReports(serverData.reports);
-        }
-        if (serverData.profile) {
-          setCompanyProfile((prev) => ({ ...prev, ...serverData.profile }));
-        }
-        if (Array.isArray(serverData.adminUsers) && serverData.adminUsers.length > 0) {
-          setAdminUsers(serverData.adminUsers);
-        }
+        applyServerPayload(serverData);
       } catch {
         // Ignore transient poll errors
       }
@@ -575,18 +231,18 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           try {
             const msg = JSON.parse(event.data);
             if (msg.type === 'init:all') {
-              if (msg.databaseMode === 'neon' || msg.databaseMode === 'local') {
-                setDatabaseMode(msg.databaseMode);
-              }
-              if (Array.isArray(msg.adminUsers) && msg.adminUsers.length > 0) {
-                setAdminUsers(msg.adminUsers);
-              }
+              applyServerPayload(msg);
             } else if (msg.type === 'projects:updated' && Array.isArray(msg.projects)) {
-              projectsRef.current = msg.projects;
-              setProjects(msg.projects);
+              const clean = sanitizeProjects(msg.projects);
+              projectsRef.current = clean;
+              setProjects(clean);
             } else if (msg.type === 'media:updated' && Array.isArray(msg.media)) {
-              mediaRef.current = msg.media;
-              setMediaImages(msg.media);
+              const cleanMedia = msg.media.map((m: MediaImage) => ({
+                ...m,
+                url: normalizeStaticImagePath(m.url),
+              }));
+              mediaRef.current = cleanMedia;
+              setMediaImages(cleanMedia);
             } else if (msg.type === 'profile:updated' && msg.profile) {
               setCompanyProfile((prev) => ({ ...prev, ...msg.profile }));
             } else if (msg.type === 'services:updated' && Array.isArray(msg.services)) {
@@ -596,7 +252,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               reportsRef.current = msg.reports;
               setReports(msg.reports);
             } else if (msg.type === 'adminUsers:updated' && Array.isArray(msg.adminUsers)) {
-              setAdminUsers(msg.adminUsers);
+              setAdminUsers(sanitizeAdminUsers(msg.adminUsers));
             }
           } catch {
             // Ignore malformed WS message
@@ -623,7 +279,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
     };
 
-    bootstrapPersistence();
+    bootstrapFromServer();
     connectWebSocket();
     pollTimer = setInterval(pollServerData, 15000);
 
@@ -635,62 +291,45 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     };
   }, []);
 
-  // Sync cross-tab changes
-  useEffect(() => {
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEYS.PROFILE && e.newValue) {
-        setCompanyProfile(JSON.parse(e.newValue));
-      }
-      if (e.key === STORAGE_KEYS.PROJECTS && e.newValue) {
-        const parsed = JSON.parse(e.newValue);
-        projectsRef.current = parsed;
-        setProjects(parsed);
-      }
-      if (e.key === STORAGE_KEYS.SERVICES && e.newValue) {
-        const parsed = JSON.parse(e.newValue);
-        servicesRef.current = parsed;
-        setServices(parsed);
-      }
-      if (e.key === STORAGE_KEYS.REPORTS && e.newValue) {
-        const parsed = JSON.parse(e.newValue);
-        reportsRef.current = parsed;
-        setReports(parsed);
-      }
-      if (e.key === STORAGE_KEYS.MEDIA && e.newValue) {
-        const parsed = JSON.parse(e.newValue);
-        mediaRef.current = parsed;
-        setMediaImages(parsed);
-      }
-      if (e.key === STORAGE_KEYS.ADMINS && e.newValue) {
-        setAdminUsers(JSON.parse(e.newValue));
-      }
-      if (e.key === STORAGE_KEYS.USER) {
-        setCurrentUser(e.newValue ? JSON.parse(e.newValue) : null);
-      }
-    };
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, []);
-
-  // Supabase check and live sync
-  useEffect(() => {
-    const { isConfigured } = getSupabaseConfig();
-    setIsLiveSupabase(isConfigured);
-    const client = getSupabaseClient();
-
-    if (client && isConfigured) {
-      client.auth.getSession().then(({ data: { session } }) => {
-        if (session?.user) {
-          setCurrentUser({
-            id: session.user.id,
-            email: session.user.email || 'admin@goldenphi.com',
-            role: 'admin',
-            name: session.user.user_metadata?.full_name || 'Admin GPC',
-          });
-        }
+  const syncProjectsToServer = async (nextProjects: Project[]): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/projects/sync', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ projects: nextProjects }),
       });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        notify(err.error || 'Gagal menyimpan proyek ke Neon PostgreSQL.', 'error');
+        return false;
+      }
+      return true;
+    } catch (err) {
+      console.warn('Gagal menyinkronkan proyek ke server:', err);
+      notify('Gagal terhubung ke server saat menyimpan proyek.', 'error');
+      return false;
     }
-  }, []);
+  };
+
+  const syncMediaToServer = async (nextMedia: MediaImage[]): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/media', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ media: nextMedia }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        notify(err.error || 'Gagal menyimpan media ke Neon PostgreSQL.', 'error');
+        return false;
+      }
+      return true;
+    } catch (err) {
+      console.warn('Gagal menyinkronkan media ke server:', err);
+      notify('Gagal terhubung ke server saat menyimpan media.', 'error');
+      return false;
+    }
+  };
 
   // Actions
   const updateCompanyProfile = async (data: Partial<CompanyProfile>): Promise<boolean> => {
@@ -700,64 +339,25 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         ...data,
         last_updated: new Date().toISOString().split('T')[0],
       };
-      setCompanyProfile(updated);
 
-      fetch('/api/company-profile', {
+      const res = await fetch('/api/company-profile', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify(updated),
-      }).catch(() => {});
-
-      const client = getSupabaseClient();
-      if (client && isLiveSupabase) {
-        await client.from('company_profile').update({
-          name: updated.name,
-          tagline: updated.tagline,
-          short_desc: updated.short_desc,
-          history: updated.history,
-          vision: updated.vision,
-          mission: updated.mission,
-          address: updated.address,
-          email: updated.email,
-          phone: updated.phone,
-          whatsapp: updated.whatsapp,
-          legalities: updated.legalities,
-          socials: updated.socials,
-          footer_copyright: updated.footer_copyright,
-          updated_at: new Date().toISOString(),
-        }).match({ name: updated.name });
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        notify(err.error || 'Gagal memperbarui profil perusahaan di Neon DB.', 'error');
+        return false;
       }
 
-      notify('Profil perusahaan berhasil diperbarui secara real-time!', 'success');
+      setCompanyProfile(updated);
+      notify('Profil perusahaan berhasil disimpan permanen ke Neon PostgreSQL!', 'success');
       return true;
     } catch (err) {
       console.error(err);
       notify('Gagal memperbarui profil perusahaan', 'error');
       return false;
-    }
-  };
-
-  const syncProjectsToServer = async (nextProjects: Project[]) => {
-    try {
-      await fetch('/api/projects/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projects: nextProjects }),
-      });
-    } catch (err) {
-      console.warn('Gagal menyinkronkan proyek ke server:', err);
-    }
-  };
-
-  const syncMediaToServer = async (nextMedia: MediaImage[]) => {
-    try {
-      await fetch('/api/media', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ media: nextMedia }),
-      });
-    } catch (err) {
-      console.warn('Gagal menyinkronkan media ke server:', err);
     }
   };
 
@@ -768,7 +368,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const now = new Date().toISOString();
 
     const cleanGallery = (data.gallery_images || []).filter((img) => img !== data.cover_image);
-    const finalGallery = data.cover_image ? [data.cover_image, ...cleanGallery] : (data.gallery_images || []);
+    const finalGallery = data.cover_image
+      ? [data.cover_image, ...cleanGallery]
+      : data.gallery_images || [];
 
     const draftProject: Project = {
       ...data,
@@ -781,6 +383,10 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     const newProject = await offloadProjectImagesToServer(draftProject);
     const nextProjects = [newProject, ...projectsRef.current];
+
+    const saved = await syncProjectsToServer(nextProjects);
+    if (!saved) return '';
+
     projectsRef.current = nextProjects;
     setProjects(nextProjects);
 
@@ -793,18 +399,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       });
     }
 
-    await syncProjectsToServer(nextProjects);
-
-    const client = getSupabaseClient();
-    if (client && isLiveSupabase) {
-      try {
-        await client.from('projects').insert([newProject]);
-      } catch (e) {
-        console.warn('Supabase sync warning:', e);
-      }
-    }
-
-    notify(`Proyek "${data.title}" berhasil ditambahkan dan tersimpan permanen!`, 'success');
+    notify(`Proyek "${data.title}" berhasil disimpan permanen ke Neon PostgreSQL!`, 'success');
     return newId;
   };
 
@@ -823,40 +418,24 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const nextProjects = projectsRef.current.map((item) =>
       item.id === id ? updatedProject : item
     );
+
+    const saved = await syncProjectsToServer(nextProjects);
+    if (!saved) return false;
+
     projectsRef.current = nextProjects;
     setProjects(nextProjects);
-
-    await syncProjectsToServer(nextProjects);
-
-    const client = getSupabaseClient();
-    if (client && isLiveSupabase) {
-      try {
-        await client.from('projects').update({ ...updatedProject, updated_at: now }).match({ id });
-      } catch (e) {
-        console.warn('Supabase sync warning:', e);
-      }
-    }
-
-    notify('Data & foto proyek berhasil diperbarui secara real-time!', 'success');
+    notify('Data & foto proyek berhasil diperbarui di Neon PostgreSQL!', 'success');
     return true;
   };
 
   const deleteProject = async (id: string): Promise<boolean> => {
     const nextProjects = projectsRef.current.filter((item) => item.id !== id);
+    const saved = await syncProjectsToServer(nextProjects);
+    if (!saved) return false;
+
     projectsRef.current = nextProjects;
     setProjects(nextProjects);
-
-    await syncProjectsToServer(nextProjects);
-
-    const client = getSupabaseClient();
-    if (client && isLiveSupabase) {
-      try {
-        await client.from('projects').delete().match({ id });
-      } catch (e) {
-        console.warn('Supabase sync warning:', e);
-      }
-    }
-    notify('Proyek berhasil dihapus', 'info');
+    notify('Proyek berhasil dihapus dari database', 'info');
     return true;
   };
 
@@ -880,17 +459,17 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
       return p;
     });
+    const saved = await syncProjectsToServer(nextProjects);
+    if (!saved) return false;
+
     projectsRef.current = nextProjects;
     setProjects(nextProjects);
-    await syncProjectsToServer(nextProjects);
     notify('Foto berhasil dihapus dari proyek.', 'info');
     return true;
   };
 
   const addProjectImage = async (projectId: string, imageUrl: string): Promise<boolean> => {
-    const safeUrl = imageUrl.startsWith('data:image/')
-      ? await uploadBase64ToServer(imageUrl, `${projectId}-photo`)
-      : imageUrl;
+    const safeUrl = normalizeStaticImagePath(imageUrl);
 
     const nextProjects = projectsRef.current.map((p) => {
       if (p.id === projectId) {
@@ -907,17 +486,17 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       return p;
     });
 
+    const saved = await syncProjectsToServer(nextProjects);
+    if (!saved) return false;
+
     projectsRef.current = nextProjects;
     setProjects(nextProjects);
-    await syncProjectsToServer(nextProjects);
-    notify('Foto berhasil ditambahkan dan tersimpan permanen!', 'success');
+    notify('Foto berhasil ditambahkan dan disimpan permanen ke Neon DB!', 'success');
     return true;
   };
 
   const setProjectCoverImage = async (projectId: string, imageUrl: string): Promise<boolean> => {
-    const safeUrl = imageUrl.startsWith('data:image/')
-      ? await uploadBase64ToServer(imageUrl, `${projectId}-cover`)
-      : imageUrl;
+    const safeUrl = normalizeStaticImagePath(imageUrl);
 
     const nextProjects = projectsRef.current.map((p) => {
       if (p.id === projectId) {
@@ -931,26 +510,14 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
       return p;
     });
+
+    const saved = await syncProjectsToServer(nextProjects);
+    if (!saved) return false;
+
     projectsRef.current = nextProjects;
     setProjects(nextProjects);
-    await syncProjectsToServer(nextProjects);
     notify('Foto sampul berhasil dijadikan Slide #1 proyek.', 'success');
     return true;
-  };
-
-  const offloadReportImages = async (imgs?: string[], idPrefix = 'report') => {
-    if (!imgs || imgs.length === 0) return imgs || [];
-    const res: string[] = [];
-    for (let i = 0; i < imgs.length; i++) {
-      const img = imgs[i];
-      if (!img) continue;
-      if (img.startsWith('data:image/')) {
-        res.push(await uploadBase64ToServer(img, `${idPrefix}-${i + 1}`));
-      } else {
-        res.push(img);
-      }
-    }
-    return res;
   };
 
   const addReport = async (
@@ -958,7 +525,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   ): Promise<string> => {
     const newId = 'rep-' + Date.now();
     const now = new Date().toISOString();
-    const cleanImages = await offloadReportImages(data.images, newId);
+    const cleanImages = (data.images || [])
+      .map((img) => normalizeStaticImagePath(img))
+      .filter(Boolean);
     const newReport: Report = {
       ...data,
       images: cleanImages,
@@ -967,45 +536,82 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       updated_at: now,
     };
     const nextReports = [newReport, ...reportsRef.current];
+    try {
+      const res = await fetch('/api/reports', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ reports: nextReports }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        notify(err.error || 'Gagal menyimpan laporan ke Neon DB.', 'error');
+        return '';
+      }
+    } catch {
+      notify('Gagal terhubung ke server saat menyimpan laporan.', 'error');
+      return '';
+    }
     reportsRef.current = nextReports;
     setReports(nextReports);
-    await fetch('/api/reports', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reports: nextReports }),
-    }).catch(() => {});
     notify(`Laporan bulanan "${data.title}" (${data.period}) berhasil diterbitkan!`, 'success');
     return newId;
   };
 
   const updateReport = async (id: string, data: Partial<Report>): Promise<boolean> => {
     const now = new Date().toISOString();
-    const cleanImages = data.images ? await offloadReportImages(data.images, id) : undefined;
+    const cleanImages = data.images
+      ? data.images.map((img) => normalizeStaticImagePath(img)).filter(Boolean)
+      : undefined;
     const nextReports = reportsRef.current.map((item) =>
       item.id === id
-        ? { ...item, ...data, ...(cleanImages !== undefined ? { images: cleanImages } : {}), updated_at: now }
+        ? {
+            ...item,
+            ...data,
+            ...(cleanImages !== undefined ? { images: cleanImages } : {}),
+            updated_at: now,
+          }
         : item
     );
+    try {
+      const res = await fetch('/api/reports', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ reports: nextReports }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        notify(err.error || 'Gagal memperbarui laporan di Neon DB.', 'error');
+        return false;
+      }
+    } catch {
+      notify('Gagal terhubung ke server saat memperbarui laporan.', 'error');
+      return false;
+    }
     reportsRef.current = nextReports;
     setReports(nextReports);
-    await fetch('/api/reports', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reports: nextReports }),
-    }).catch(() => {});
-    notify('Laporan berhasil diperbarui!', 'success');
+    notify('Laporan berhasil diperbarui di Neon PostgreSQL!', 'success');
     return true;
   };
 
   const deleteReport = async (id: string): Promise<boolean> => {
     const nextReports = reportsRef.current.filter((item) => item.id !== id);
+    try {
+      const res = await fetch('/api/reports', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ reports: nextReports }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        notify(err.error || 'Gagal menghapus laporan di Neon DB.', 'error');
+        return false;
+      }
+    } catch {
+      notify('Gagal terhubung ke server saat menghapus laporan.', 'error');
+      return false;
+    }
     reportsRef.current = nextReports;
     setReports(nextReports);
-    fetch('/api/reports', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reports: nextReports }),
-    }).catch(() => {});
     notify('Laporan berhasil dihapus', 'info');
     return true;
   };
@@ -1014,9 +620,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     data: Omit<MediaImage, 'id' | 'uploaded_at'>
   ): Promise<string> => {
     const newId = 'img-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6);
-    const safeUrl = data.url.startsWith('data:image/')
-      ? await uploadBase64ToServer(data.url, data.name)
-      : data.url;
+    const safeUrl = normalizeStaticImagePath(data.url);
     const newMedia: MediaImage = {
       ...data,
       url: safeUrl,
@@ -1025,19 +629,23 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       size_kb: data.size_kb || Math.floor(Math.random() * 300 + 200),
     };
     const nextMedia = [newMedia, ...mediaRef.current];
+    const saved = await syncMediaToServer(nextMedia);
+    if (!saved) return '';
+
     mediaRef.current = nextMedia;
     setMediaImages(nextMedia);
-    await syncMediaToServer(nextMedia);
-    notify(`Foto "${data.name}" berhasil disimpan permanen!`, 'success');
+    notify(`Foto "${data.name}" berhasil disimpan permanen ke Neon PostgreSQL!`, 'success');
     return newId;
   };
 
   const deleteMediaImage = async (id: string): Promise<boolean> => {
     const nextMedia = mediaRef.current.filter((img) => img.id !== id);
+    const saved = await syncMediaToServer(nextMedia);
+    if (!saved) return false;
+
     mediaRef.current = nextMedia;
     setMediaImages(nextMedia);
-    await syncMediaToServer(nextMedia);
-    notify('Foto berhasil dihapus dari sistem.', 'info');
+    notify('Foto berhasil dihapus dari database.', 'info');
     return true;
   };
 
@@ -1045,44 +653,83 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const newId = 'srv-' + Date.now();
     const newService: ServiceItem = {
       ...data,
+      image_url: normalizeStaticImagePath(data.image_url),
       id: newId,
     };
     const nextServices = [...servicesRef.current, newService];
+    try {
+      const res = await fetch('/api/services', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ services: nextServices }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        notify(err.error || 'Gagal menyimpan layanan ke Neon DB.', 'error');
+        return '';
+      }
+    } catch {
+      notify('Gagal terhubung ke server saat menyimpan layanan.', 'error');
+      return '';
+    }
     servicesRef.current = nextServices;
     setServices(nextServices);
-    fetch('/api/services', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ services: nextServices }),
-    }).catch(() => {});
-    notify(`Layanan "${data.title}" berhasil ditambahkan!`, 'success');
+    notify(`Layanan "${data.title}" berhasil disimpan permanen ke Neon DB!`, 'success');
     return newId;
   };
 
   const updateService = async (id: string, data: Partial<ServiceItem>): Promise<boolean> => {
     const nextServices = servicesRef.current.map((item) =>
-      item.id === id ? { ...item, ...data } : item
+      item.id === id
+        ? {
+            ...item,
+            ...data,
+            ...(data.image_url !== undefined
+              ? { image_url: normalizeStaticImagePath(data.image_url) }
+              : {}),
+          }
+        : item
     );
+    try {
+      const res = await fetch('/api/services', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ services: nextServices }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        notify(err.error || 'Gagal memperbarui layanan di Neon DB.', 'error');
+        return false;
+      }
+    } catch {
+      notify('Gagal terhubung ke server saat memperbarui layanan.', 'error');
+      return false;
+    }
     servicesRef.current = nextServices;
     setServices(nextServices);
-    fetch('/api/services', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ services: nextServices }),
-    }).catch(() => {});
-    notify('Layanan berhasil diperbarui!', 'success');
+    notify('Layanan berhasil diperbarui di Neon PostgreSQL!', 'success');
     return true;
   };
 
   const deleteService = async (id: string): Promise<boolean> => {
     const nextServices = servicesRef.current.filter((item) => item.id !== id);
+    try {
+      const res = await fetch('/api/services', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ services: nextServices }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        notify(err.error || 'Gagal menghapus layanan di Neon DB.', 'error');
+        return false;
+      }
+    } catch {
+      notify('Gagal terhubung ke server saat menghapus layanan.', 'error');
+      return false;
+    }
     servicesRef.current = nextServices;
     setServices(nextServices);
-    fetch('/api/services', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ services: nextServices }),
-    }).catch(() => {});
     notify('Layanan berhasil dihapus', 'info');
     return true;
   };
@@ -1253,31 +900,6 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       };
     }
 
-    // 1. Try Supabase Auth if configured (fall through to server/Neon auth if it fails)
-    const client = getSupabaseClient();
-    if (client && isLiveSupabase) {
-      try {
-        const { data } = await client.auth.signInWithPassword({
-          email: normalizedEmail,
-          password: pass,
-        });
-        if (data?.user) {
-          const userObj: AdminUser = {
-            id: data.user.id,
-            email: data.user.email || normalizedEmail,
-            role: 'admin',
-            name: data.user.user_metadata?.full_name || 'Admin GPC',
-          };
-          setCurrentUser(userObj);
-          notify('Login berhasil! Selamat datang di Dashboard GPC.', 'success');
-          return { success: true };
-        }
-      } catch {
-        // Fall through to server / Neon authentication
-      }
-    }
-
-    // 2. Check status in registered adminUsers (block inactive accounts)
     const matchingAdmin = adminUsers.find(
       (u) => u.email.toLowerCase() === normalizedEmail
     );
@@ -1289,7 +911,6 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       };
     }
 
-    // 3. Verify credentials strictly on the server (scrypt hash verification + Neon DB)
     try {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
@@ -1300,6 +921,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const result = await response.json().catch(() => null);
       if (response.ok && result?.success) {
         if (result.token) {
+          setInMemoryAuthToken(result.token);
           setAuthToken(result.token);
         }
 
@@ -1342,15 +964,13 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const logout = () => {
-    const client = getSupabaseClient();
-    if (client && isLiveSupabase) {
-      client.auth.signOut().catch(() => {});
-    }
-    if (authToken) {
+    const token = getInMemoryAuthToken() || authToken;
+    if (token) {
       fetch('/api/auth/logout', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${authToken}` },
+        headers: { Authorization: `Bearer ${token}` },
       }).catch(() => {});
+      setInMemoryAuthToken(null);
       setAuthToken(null);
     }
     setCurrentUser(null);
@@ -1364,6 +984,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setReports(INITIAL_REPORTS);
     setMediaImages(INITIAL_MEDIA_IMAGES);
     setAdminUsers(INITIAL_ADMIN_USERS);
+    if (getInMemoryAuthToken()) {
+      void updateCompanyProfile(INITIAL_COMPANY_PROFILE);
+    }
     notify('Semua data berhasil dikembalikan ke standar awal PT GPC.', 'info');
   };
 

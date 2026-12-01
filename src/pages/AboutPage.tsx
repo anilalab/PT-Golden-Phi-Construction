@@ -87,7 +87,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onNavigate }) => {
             {/* Right Architectural Graphic Frame */}
             <div className="lg:col-span-5 relative min-h-[300px] lg:min-h-full">
               <img
-                src="/src/assets/images/hero_luxury_modern_mansion_1791637147192.jpg"
+                src="/images/hero_luxury_modern_mansion_1791637147192.jpg"
                 alt="PT Golden Phi Construction Architecture"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"

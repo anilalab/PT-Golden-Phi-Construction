@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { CommentItem } from '../types/comment';
+import { getInMemoryAuthToken } from '../utils/authSession';
 
 export function useRealtimeComments(targetId: string = 'global') {
   const [comments, setComments] = useState<CommentItem[]>([]);
@@ -39,7 +40,7 @@ export function useRealtimeComments(targetId: string = 'global') {
     };
   }, [targetId]);
 
-  // Initial HTTP fetch fallback
+  // Initial HTTP fetch from Neon DB API
   const fetchCommentsHttp = useCallback(async () => {
     try {
       const res = await fetch(`/api/comments?targetId=${encodeURIComponent(targetId)}`);
@@ -51,17 +52,7 @@ export function useRealtimeComments(targetId: string = 'global') {
         }
       }
     } catch {
-      // Fallback to local storage if API isn't ready
-      try {
-        const stored = localStorage.getItem(`gpc_comments_${targetId}`);
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          const valid = Array.isArray(parsed) ? parsed.filter((c: CommentItem) => !c.id.startsWith('cmt-seed-')) : [];
-          setComments(valid);
-        }
-      } catch {
-        // ignore
-      }
+      // Keep current state if server is temporarily unreachable
     }
   }, [targetId]);
 
@@ -91,11 +82,6 @@ export function useRealtimeComments(targetId: string = 'global') {
             if (data.type === 'init') {
               if (Array.isArray(data.comments)) {
                 setComments(data.comments);
-                try {
-                  localStorage.setItem(`gpc_comments_${targetId}`, JSON.stringify(data.comments));
-                } catch {
-                  // ignore
-                }
               }
             } else if (data.type === 'presence') {
               if (data.targetId === targetId || data.targetId === 'all') {
@@ -105,32 +91,16 @@ export function useRealtimeComments(targetId: string = 'global') {
               const item = data.comment as CommentItem;
               if (item && (item.targetId === targetId || targetId === 'all')) {
                 setComments((prev) => {
-                  // Idempotency: guard against duplicates
                   if (prev.some((c) => c.id === item.id)) return prev;
-                  const updated = [item, ...prev];
-                  try {
-                    localStorage.setItem(`gpc_comments_${targetId}`, JSON.stringify(updated));
-                  } catch {
-                    // ignore
-                  }
-                  return updated;
+                  return [item, ...prev];
                 });
               }
             } else if (data.type === 'comment:deleted') {
-              setComments((prev) => {
-                const updated = prev.filter((c) => c.id !== data.commentId);
-                try {
-                  localStorage.setItem(`gpc_comments_${targetId}`, JSON.stringify(updated));
-                } catch {
-                  // ignore
-                }
-                return updated;
-              });
+              setComments((prev) => prev.filter((c) => c.id !== data.commentId));
             } else if (data.type === 'comment:updated') {
-              setComments((prev) => {
-                const updated = prev.map((c) => (c.id === data.comment.id ? data.comment : c));
-                return updated;
-              });
+              setComments((prev) =>
+                prev.map((c) => (c.id === data.comment.id ? data.comment : c))
+              );
             }
           } catch (err) {
             console.error('Error parsing WebSocket message:', err);
@@ -243,24 +213,18 @@ export function useRealtimeComments(targetId: string = 'global') {
     setIsSubmitting(false);
   };
 
-  // Delete comment in real-time
+  // Delete comment in real-time (authenticated admin action)
   const deleteComment = async (commentId: string) => {
+    const token = getInMemoryAuthToken();
     setComments((prev) => prev.filter((c) => c.id !== commentId));
 
-    if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-      socketRef.current.send(
-        JSON.stringify({
-          type: 'comment:delete',
-          commentId,
-          targetId,
-        })
-      );
-    } else {
-      try {
-        await fetch(`/api/comments/${commentId}`, { method: 'DELETE' });
-      } catch {
-        // ignore
-      }
+    try {
+      await fetch(`/api/comments/${encodeURIComponent(commentId)}`, {
+        method: 'DELETE',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+    } catch {
+      // ignore
     }
 
     try {

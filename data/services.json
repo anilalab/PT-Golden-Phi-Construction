@@ -1,0 +1,74 @@
+[
+  {
+    "id": "srv-01",
+    "title": "Konstruksi & Rancang Bangun Hunian",
+    "slug": "konstruksi-rancang-bangun-hunian",
+    "category_code": "Building",
+    "short_desc": "Pembangunan rumah tinggal mewah dari persiapan lahan, struktur pondasi beton bertulang hingga serah terima finishing sempurna.",
+    "full_desc": "GPC menangani seluruh siklus pembangunan hunian mewah secara terintegrasi (design & build). Kami memastikan ketahanan struktural gempa, perhitungan beban teknik sipil yang teruji, penggunaan besi beton bersertifikat SNI, serta penyelesaian arsitektur yang presisi dan mewah.",
+    "features": [
+      "Struktur Beton Bertulang Standar K-350 / SNI",
+      "Manajemen Proyek & Pengawasan Mutu Harian",
+      "Garansi Pemeliharaan Struktur & Kebocoran",
+      "Laporan Progres Berkala & Transparansi Anggaran"
+    ],
+    "icon_name": "Building2",
+    "image_url": "/images/hero_luxury_modern_mansion_1791637147192.jpg",
+    "published_status": "Published",
+    "order_num": 1
+  },
+  {
+    "id": "srv-02",
+    "title": "Interior Specialist & Custom Craftsmanship",
+    "slug": "interior-specialist-craftsmanship",
+    "category_code": "Interior Specialist",
+    "short_desc": "Perancangan dan pengerjaan interior eksklusif, bespoke cabinetry, instalasi marmer mewah, dan ceiling arsitektural.",
+    "full_desc": "Sebagai interior specialist, divisi workshop GPC memproduksi custom furniture, panel dinding akustik, walk-in closet mewah, kitchen set ergonomis, serta instalasi marmer import. Kami memadukan material kuningan, kayu solid, kulit, dan kaca dengan presisi milimeter.",
+    "features": [
+      "Bespoke Cabinetry & Woodworking Presisi",
+      "Pemasangan & Polishing Marmer Import",
+      "Desain Pencahayaan Arsitektural (CRI > 95)",
+      "Seleksi Material Mewah Tahan Lembap"
+    ],
+    "icon_name": "Home",
+    "image_url": "/images/project_interior_luxury_living_1791637175940.jpg",
+    "published_status": "Published",
+    "order_num": 2
+  },
+  {
+    "id": "srv-03",
+    "title": "Renovasi & Re-Desain Arsitektur Rumah",
+    "slug": "renovasi-re-desain-arsitektur",
+    "category_code": "Renovation",
+    "short_desc": "Peningkatan struktur, peremajaan fasad modern, penambahan lantai, dan restrukturisasi tata ruang rumah eksisting.",
+    "full_desc": "Layanan renovasi komprehensif bagi pemilik rumah yang ingin mentransformasi hunian lama menjadi mahakarya modern tanpa harus pindah lokasi. Meliputi perkuatan struktur lama dengan baja WF / carbon fiber, perluasan ruang, peremajaan instalasi pipa dan kabel, serta modernisasi fasad.",
+    "features": [
+      "Audit Kelayakan Struktur Bangunan Lama",
+      "Transformasi Fasad Kontemporer & Louvers",
+      "Tata Ulang Zoning Ruang Terbuka (Open Concept)",
+      "Minim Gangguan Terhadap Lingkungan Sekitar"
+    ],
+    "icon_name": "Compass",
+    "image_url": "/images/project_facade_renovation_classic_1791637189886.jpg",
+    "published_status": "Published",
+    "order_num": 3
+  },
+  {
+    "id": "srv-04",
+    "title": "Mekanikal, Elektrikal & Plumbing (MEP)",
+    "slug": "mekanikal-elektrikal-plumbing",
+    "category_code": "Electrical & Mechanical",
+    "short_desc": "Perancangan dan instalasi sistem kelistrikan pintar, tata udara central, distribusi air bersih, dan proteksi petir.",
+    "full_desc": "Sistem utilitas adalah urat nadi kenyamanan hunian mewah. GPC memiliki tim teknisi mekanikal dan elektrikal bersertifikat untuk memastikan instalasi kelistrikan aman dari bahaya korsleting, distribusi beban seimbang, pemipaan bebas bocor, serta integrasi sistem smart home.",
+    "features": [
+      "Panel Listrik 3-Phase & Proteksi Surge Arrester",
+      "Pemipaan PPR Air Panas & Dingin Bertekanan",
+      "Sistem Tata Udara AC VRV/VRF Multi-Split",
+      "Penangkal Petir Elektrostatis & Grounding < 1 Ohm"
+    ],
+    "icon_name": "Zap",
+    "image_url": "/images/project_house_modern_minimalist_1791637161957.jpg",
+    "published_status": "Published",
+    "order_num": 4
+  }
+]

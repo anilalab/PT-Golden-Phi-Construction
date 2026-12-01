@@ -15,7 +15,7 @@ export const AdminServices: React.FC = () => {
   const [fullDesc, setFullDesc] = useState('');
   const [features, setFeatures] = useState<string[]>(['']);
   const [iconName, setIconName] = useState('Building2');
-  const [imageUrl, setImageUrl] = useState('/src/assets/images/hero_luxury_modern_mansion_1791637147192.jpg');
+  const [imageUrl, setImageUrl] = useState('/images/hero_luxury_modern_mansion_1791637147192.jpg');
   const [publishedStatus, setPublishedStatus] = useState<PublicationStatus>('Published');
 
   const handleOpenNew = () => {
@@ -26,7 +26,7 @@ export const AdminServices: React.FC = () => {
     setFullDesc('');
     setFeatures(['Standar Mutu SNI & Pengawasan Insinyur', 'Garansi Pemeliharaan']);
     setIconName('Building2');
-    setImageUrl('/src/assets/images/hero_luxury_modern_mansion_1791637147192.jpg');
+    setImageUrl('/images/hero_luxury_modern_mansion_1791637147192.jpg');
     setPublishedStatus('Published');
     setIsModalOpen(true);
   };

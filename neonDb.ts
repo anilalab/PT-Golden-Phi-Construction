@@ -15,22 +15,28 @@ export interface NeonAdminUserRow {
   created_at: string;
 }
 
-const rawDbUrl = (
-  process.env.DATABASE_URL ||
-  process.env.NEON_DATABASE_URL ||
-  process.env.POSTGRES_URL ||
-  ''
-).trim();
+function getRawDbUrl(): string {
+  return (
+    process.env.DATABASE_URL ||
+    process.env.NEON_DATABASE_URL ||
+    process.env.POSTGRES_URL ||
+    ''
+  ).trim();
+}
 
-const isLocalDb =
-  rawDbUrl.includes('localhost') ||
-  rawDbUrl.includes('127.0.0.1');
+export function normalizeImageUrl(url?: string | null): string {
+  if (!url) return '';
+  if (url.startsWith('/src/assets/images/')) {
+    return url.replace('/src/assets/images/', '/images/');
+  }
+  return url;
+}
 
 let pool: Pool | null = null;
 let neonConnected = false;
 
 export function isNeonConfigured(): boolean {
-  return Boolean(rawDbUrl);
+  return Boolean(getRawDbUrl());
 }
 
 export function isNeonConnected(): boolean {
@@ -38,10 +44,14 @@ export function isNeonConnected(): boolean {
 }
 
 export function getPool(): Pool | null {
-  if (!rawDbUrl) return null;
+  const dbUrl = getRawDbUrl();
+  if (!dbUrl) return null;
   if (!pool) {
+    const isLocalDb =
+      dbUrl.includes('localhost') ||
+      dbUrl.includes('127.0.0.1');
     pool = new Pool({
-      connectionString: rawDbUrl,
+      connectionString: dbUrl,
       ssl: isLocalDb ? false : { rejectUnauthorized: true },
       max: 5,
       idleTimeoutMillis: 30000,
@@ -261,11 +271,11 @@ export async function loadAllFromNeon(): Promise<{
     published_status: r.published_status,
     short_desc: r.short_desc,
     full_desc: r.full_desc,
-    cover_image: r.cover_image,
-    gallery_images: safeParseJson<string[]>(r.gallery_images, []),
-    ...(r.before_image ? { before_image: r.before_image } : {}),
-    ...(r.progress_image ? { progress_image: r.progress_image } : {}),
-    ...(r.after_image ? { after_image: r.after_image } : {}),
+    cover_image: normalizeImageUrl(r.cover_image),
+    gallery_images: safeParseJson<string[]>(r.gallery_images, []).map((img) => normalizeImageUrl(img)),
+    ...(r.before_image ? { before_image: normalizeImageUrl(r.before_image) } : {}),
+    ...(r.progress_image ? { progress_image: normalizeImageUrl(r.progress_image) } : {}),
+    ...(r.after_image ? { after_image: normalizeImageUrl(r.after_image) } : {}),
     ...(r.land_area ? { land_area: r.land_area } : {}),
     ...(r.building_area ? { building_area: r.building_area } : {}),
     ...(r.client_type ? { client_type: r.client_type } : {}),
@@ -284,7 +294,7 @@ export async function loadAllFromNeon(): Promise<{
     full_desc: r.full_desc,
     features: safeParseJson<string[]>(r.features, []),
     icon_name: r.icon_name,
-    image_url: r.image_url,
+    image_url: normalizeImageUrl(r.image_url),
     published_status: r.published_status,
     order_num: Number(r.order_num),
   }));
@@ -310,14 +320,14 @@ export async function loadAllFromNeon(): Promise<{
     published_status: r.published_status,
     doc_url: r.doc_url,
     doc_name: r.doc_name,
-    images: safeParseJson<string[]>(r.images, []),
+    images: safeParseJson<string[]>(r.images, []).map((img) => normalizeImageUrl(img)),
     created_at: r.created_at,
     updated_at: r.updated_at,
   }));
 
   const media = mediaRes.rows.map((r) => ({
     id: r.id,
-    url: r.url,
+    url: normalizeImageUrl(r.url),
     name: r.name,
     category: r.category,
     ...(r.project_id ? { project_id: r.project_id } : {}),
@@ -403,11 +413,15 @@ export async function replaceProjectsInNeon(projects: any[]): Promise<void> {
           String(p.published_status || 'Draft'),
           String(p.short_desc || ''),
           String(p.full_desc || ''),
-          String(p.cover_image || ''),
-          JSON.stringify(Array.isArray(p.gallery_images) ? p.gallery_images : []),
-          p.before_image || null,
-          p.progress_image || null,
-          p.after_image || null,
+          normalizeImageUrl(p.cover_image),
+          JSON.stringify(
+            Array.isArray(p.gallery_images)
+              ? p.gallery_images.map((img: string) => normalizeImageUrl(img)).filter(Boolean)
+              : []
+          ),
+          p.before_image ? normalizeImageUrl(p.before_image) : null,
+          p.progress_image ? normalizeImageUrl(p.progress_image) : null,
+          p.after_image ? normalizeImageUrl(p.after_image) : null,
           p.land_area || null,
           p.building_area || null,
           p.client_type || null,
@@ -465,7 +479,7 @@ export async function replaceServicesInNeon(services: any[]): Promise<void> {
           String(s.full_desc || ''),
           JSON.stringify(Array.isArray(s.features) ? s.features : []),
           String(s.icon_name || 'Building2'),
-          String(s.image_url || ''),
+          normalizeImageUrl(s.image_url),
           String(s.published_status || 'Published'),
           Number(s.order_num ?? i + 1),
         ]
@@ -519,7 +533,11 @@ export async function replaceReportsInNeon(reports: any[]): Promise<void> {
           String(r.published_status || 'Draft'),
           String(r.doc_url || '#'),
           String(r.doc_name || ''),
-          JSON.stringify(Array.isArray(r.images) ? r.images : []),
+          JSON.stringify(
+            Array.isArray(r.images)
+              ? r.images.map((img: string) => normalizeImageUrl(img)).filter(Boolean)
+              : []
+          ),
           i,
           String(r.created_at || new Date().toISOString()),
           String(r.updated_at || new Date().toISOString()),
@@ -551,7 +569,7 @@ export async function replaceMediaInNeon(media: any[]): Promise<void> {
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [
           String(m.id),
-          String(m.url || ''),
+          normalizeImageUrl(m.url),
           String(m.name || ''),
           String(m.category || 'proyek'),
           m.project_id || null,

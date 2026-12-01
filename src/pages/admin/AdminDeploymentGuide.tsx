@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useData } from '../../context/DataContext';
-import { setCustomSupabaseConfig, getSupabaseConfig } from '../../lib/supabaseClient';
+
+const getSupabaseConfig = () => ({ url: '', anonKey: '', isConfigured: false });
+const setCustomSupabaseConfig = (_url: string, _anonKey: string) => {};
 import {
   BookOpen,
   Copy,

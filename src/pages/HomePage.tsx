@@ -37,7 +37,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
         {/* Background Image with Dark Contrast Scrim */}
         <div className="absolute inset-0 z-0">
           <img
-            src="/src/assets/images/hero_luxury_modern_mansion_1791637147192.jpg"
+            src="/images/hero_luxury_modern_mansion_1791637147192.jpg"
             alt="Proyek Arsitektur Mewah PT Golden Phi Construction"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover object-center transform scale-105 transition-transform duration-1000"

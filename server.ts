@@ -31,6 +31,7 @@ import {
   getAdminSessionFromNeon,
   deleteAdminSessionFromNeon,
   loadAdminUsersAndHashesFromNeon,
+  normalizeImageUrl,
 } from './neonDb.ts';
 import type { NeonAdminUserRow } from './neonDb.ts';
 
@@ -123,6 +124,7 @@ function loadAuthHashes() {
 }
 
 function saveAuthHashes() {
+  if (isNeonConnected()) return;
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -230,6 +232,7 @@ function loadJsonFile(filePath: string, fallback: any) {
 }
 
 function saveJsonFile(filePath: string, data: any) {
+  if (isNeonConnected()) return;
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -275,61 +278,53 @@ async function bootstrapStorage() {
   const neonData = await loadAllFromNeon();
   if (!neonData) return;
 
-  // Migrate local disk data to Neon if Neon tables are still empty, otherwise Neon is authoritative
+  // Migrate seed JSON data to Neon ONLY if Neon tables are still empty; otherwise Neon is strictly authoritative
   if (neonData.projects.length === 0 && projects.length > 0) {
     await replaceProjectsInNeon(projects);
-  } else if (neonData.projects.length > 0) {
+  } else {
     projects = neonData.projects;
-    saveJsonFile(PROJECTS_FILE, projects);
   }
 
   if (!neonData.profile && companyProfile) {
     await saveProfileToNeon(companyProfile);
   } else if (neonData.profile) {
     companyProfile = neonData.profile;
-    saveJsonFile(PROFILE_FILE, companyProfile);
   }
 
   if (neonData.services.length === 0 && servicesData.length > 0) {
     await replaceServicesInNeon(servicesData);
-  } else if (neonData.services.length > 0) {
+  } else {
     servicesData = neonData.services;
-    saveJsonFile(SERVICES_FILE, servicesData);
   }
 
   if (neonData.reports.length === 0 && reportsData.length > 0) {
     await replaceReportsInNeon(reportsData);
-  } else if (neonData.reports.length > 0) {
+  } else {
     reportsData = neonData.reports;
-    saveJsonFile(REPORTS_FILE, reportsData);
   }
 
   if (neonData.media.length === 0 && mediaData.length > 0) {
     await replaceMediaInNeon(mediaData);
-  } else if (neonData.media.length > 0) {
+  } else {
     mediaData = neonData.media;
-    saveJsonFile(MEDIA_FILE, mediaData);
   }
 
   if (neonData.comments.length === 0 && comments.length > 0) {
     for (const c of comments) {
       await insertCommentToNeon(c);
     }
-  } else if (neonData.comments.length > 0) {
+  } else {
     comments = neonData.comments;
-    saveJsonFile(COMMENTS_FILE, comments);
   }
 
   if (!neonData.syncMeta.hasAdminSync && syncMeta.hasAdminSync) {
     await saveSyncMetaToNeon(syncMeta);
   } else {
     syncMeta = neonData.syncMeta;
-    saveJsonFile(SYNC_META_FILE, syncMeta);
   }
 
   if (neonData.adminUsers.length > 0) {
     adminUsersData = neonData.adminUsers;
-    saveJsonFile(ADMIN_USERS_FILE, adminUsersData);
   }
   customAuthHashes = { ...customAuthHashes, ...neonData.authHashes };
 }
@@ -344,8 +339,8 @@ export async function ensureBootstrapped(): Promise<void> {
   await bootstrapPromise;
 }
 
-async function refreshFromNeonIfServerless(): Promise<void> {
-  if (!IS_VERCEL || !isNeonConnected()) return;
+async function refreshFromNeon(): Promise<void> {
+  if (!isNeonConnected()) return;
   const neonData = await loadAllFromNeon();
   if (!neonData) return;
   projects = neonData.projects;
@@ -440,10 +435,11 @@ wss.on('connection', (ws: WebSocket) => {
   const clientMeta: ClientMeta = { ws, targetId: 'all' };
   clients.add(clientMeta);
 
-  ws.on('message', (raw: string) => {
+  ws.on('message', async (raw: string) => {
     try {
       const data = JSON.parse(raw.toString());
       if (data.type === 'join') {
+        await refreshFromNeon();
         clientMeta.targetId = data.targetId || 'all';
         const filtered =
           clientMeta.targetId === 'all'
@@ -470,56 +466,6 @@ wss.on('connection', (ws: WebSocket) => {
           })
         );
         broadcastPresence(clientMeta.targetId);
-      } else if (data.type === 'projects:sync' && Array.isArray(data.projects)) {
-        projects = data.projects;
-        saveProjects();
-        markAdminSynced();
-        broadcastToTarget('all', {
-          type: 'projects:updated',
-          projects,
-        });
-      } else if (data.type === 'projects:save' && data.project) {
-        const item = data.project;
-        const idx = projects.findIndex((p) => p.id === item.id);
-        if (idx >= 0) {
-          projects[idx] = { ...projects[idx], ...item, updated_at: new Date().toISOString() };
-        } else {
-          projects.unshift({ ...item, updated_at: new Date().toISOString() });
-        }
-        saveProjects();
-        markAdminSynced();
-        broadcastToTarget('all', {
-          type: 'projects:updated',
-          projects,
-        });
-      } else if (data.type === 'profile:save' && data.profile) {
-        companyProfile = data.profile;
-        saveProfile();
-        broadcastToTarget('all', {
-          type: 'profile:updated',
-          profile: companyProfile,
-        });
-      } else if (data.type === 'services:save' && Array.isArray(data.services)) {
-        servicesData = data.services;
-        saveServices();
-        broadcastToTarget('all', {
-          type: 'services:updated',
-          services: servicesData,
-        });
-      } else if (data.type === 'reports:save' && Array.isArray(data.reports)) {
-        reportsData = data.reports;
-        saveReports();
-        broadcastToTarget('all', {
-          type: 'reports:updated',
-          reports: reportsData,
-        });
-      } else if (data.type === 'media:save' && Array.isArray(data.media)) {
-        mediaData = data.media;
-        saveMedia();
-        broadcastToTarget('all', {
-          type: 'media:updated',
-          media: mediaData,
-        });
       } else if (data.type === 'comment:create') {
         const item: CommentItem = {
           id: `cmt-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
@@ -537,7 +483,7 @@ wss.on('connection', (ws: WebSocket) => {
         if (item.content) {
           comments.unshift(item);
           saveComments();
-          void insertCommentToNeon(item);
+          await insertCommentToNeon(item);
 
           broadcastToTarget(item.targetId, {
             type: 'comment:created',
@@ -545,27 +491,14 @@ wss.on('connection', (ws: WebSocket) => {
             comment: item,
           });
         }
-      } else if (data.type === 'comment:delete') {
-        const commentId = data.commentId;
-        const targetId = data.targetId;
-        const prevCount = comments.length;
-        comments = comments.filter((c) => c.id !== commentId);
-        if (comments.length !== prevCount) {
-          saveComments();
-          void deleteCommentFromNeon(String(commentId));
-          broadcastToTarget(targetId || 'all', {
-            type: 'comment:deleted',
-            commentId,
-            targetId,
-          });
-        }
       } else if (data.type === 'comment:like') {
         const commentId = data.commentId;
+        await refreshFromNeon();
         const target = comments.find((c) => c.id === commentId);
         if (target) {
           target.likes = (target.likes || 0) + 1;
           saveComments();
-          void likeCommentInNeon(String(commentId));
+          await likeCommentInNeon(String(commentId));
           broadcastToTarget(target.targetId, {
             type: 'comment:updated',
             targetId: target.targetId,
@@ -609,12 +542,16 @@ app.get('/api/health', (_req, res) => {
 
 // Real-Time REST Projects API
 app.get('/api/projects', async (_req, res) => {
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
   res.json({ projects });
 });
 
 app.post('/api/projects', async (req, res) => {
-  await refreshFromNeonIfServerless();
+  const session = await getValidSession(req);
+  if (!session) {
+    return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
+  }
+  await refreshFromNeon();
   const newProject = req.body;
   if (!newProject || !newProject.title) {
     return res.status(400).json({ error: 'Nama proyek wajib diisi' });
@@ -641,7 +578,11 @@ app.post('/api/projects', async (req, res) => {
 });
 
 app.put('/api/projects/:id', async (req, res) => {
-  await refreshFromNeonIfServerless();
+  const session = await getValidSession(req);
+  if (!session) {
+    return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
+  }
+  await refreshFromNeon();
   const { id } = req.params;
   const updates = req.body;
   const idx = projects.findIndex((p) => p.id === id);
@@ -673,7 +614,11 @@ app.put('/api/projects/:id', async (req, res) => {
 });
 
 app.delete('/api/projects/:id', async (req, res) => {
-  await refreshFromNeonIfServerless();
+  const session = await getValidSession(req);
+  if (!session) {
+    return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
+  }
+  await refreshFromNeon();
   const { id } = req.params;
   projects = projects.filter((p) => p.id !== id);
   await saveProjects();
@@ -686,9 +631,22 @@ app.delete('/api/projects/:id', async (req, res) => {
 });
 
 app.post('/api/projects/sync', async (req, res) => {
+  const session = await getValidSession(req);
+  if (!session) {
+    return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
+  }
   const { projects: incomingProjects } = req.body;
   if (Array.isArray(incomingProjects)) {
-    projects = incomingProjects;
+    projects = incomingProjects.map((p: any) => ({
+      ...p,
+      cover_image: normalizeImageUrl(p.cover_image),
+      gallery_images: Array.isArray(p.gallery_images)
+        ? p.gallery_images.map((img: string) => normalizeImageUrl(img)).filter(Boolean)
+        : [],
+      ...(p.before_image ? { before_image: normalizeImageUrl(p.before_image) } : {}),
+      ...(p.progress_image ? { progress_image: normalizeImageUrl(p.progress_image) } : {}),
+      ...(p.after_image ? { after_image: normalizeImageUrl(p.after_image) } : {}),
+    }));
     await saveProjects();
     await markAdminSynced();
     broadcastToTarget('all', {
@@ -700,89 +658,73 @@ app.post('/api/projects/sync', async (req, res) => {
   res.status(400).json({ error: 'Array projects diperlukan' });
 });
 
-// Persistent image upload endpoint (saves image to Neon DB + local disk cache)
+// Compressed Base64 upload validator (images are stored directly as compressed Base64 inside Neon DB tables)
 app.post('/api/upload-image', async (req, res) => {
+  const session = await getValidSession(req);
+  if (!session) {
+    return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
+  }
   try {
-    const base64 = typeof req.body?.base64 === 'string' ? req.body.base64 : '';
+    const base64 = typeof req.body?.base64 === 'string' ? req.body.base64.trim() : '';
     const match = base64.match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i);
     if (!match) {
       return res.status(400).json({ success: false, error: 'Format gambar tidak valid.' });
     }
 
     const rawExt = match[1].toLowerCase();
-    const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
     const mimeType =
-      ext === 'png'
+      rawExt === 'png'
         ? 'image/png'
-        : ext === 'webp'
+        : rawExt === 'webp'
         ? 'image/webp'
-        : ext === 'gif'
+        : rawExt === 'gif'
         ? 'image/gif'
         : 'image/jpeg';
-    const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+    const cleanBase64Body = match[2].replace(/\s+/g, '');
+    const buffer = Buffer.from(cleanBase64Body, 'base64');
 
-    if (buffer.length === 0 || buffer.length > 20 * 1024 * 1024) {
-      return res.status(400).json({ success: false, error: 'Ukuran file tidak valid (maks 20MB).' });
+    if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+      return res.status(400).json({ success: false, error: 'Ukuran gambar maksimal 5MB.' });
     }
 
-    const hash = crypto.createHash('sha256').update(buffer).digest('hex').slice(0, 20);
-    const safeFilename = `${hash}.${ext}`;
-    const destPath = path.resolve(UPLOADS_DIR, safeFilename);
-    if (!destPath.startsWith(UPLOADS_DIR + path.sep)) {
-      return res.status(400).json({ success: false, error: 'Path file tidak valid.' });
-    }
-
-    if (!fs.existsSync(destPath)) {
-      fs.writeFileSync(destPath, buffer);
-    }
-
-    await saveUploadedImageToNeon(safeFilename, mimeType, buffer);
-
-    return res.json({ success: true, url: `/uploads/${safeFilename}` });
+    const compressedDataUrl = `data:${mimeType};base64,${cleanBase64Body}`;
+    return res.json({ success: true, url: compressedDataUrl });
   } catch (err) {
-    console.error('Error uploading image:', err);
-    return res.status(500).json({ success: false, error: 'Gagal menyimpan gambar di server.' });
+    console.error('Error processing image upload:', err);
+    return res.status(500).json({ success: false, error: 'Gagal memproses gambar di server.' });
   }
 });
 
-// Serve uploaded images from disk cache OR Neon PostgreSQL fallback
-app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '365d' }));
+// Serve legacy /uploads/:filename images stored in Neon PostgreSQL so older uploaded photos stay intact
 app.get('/uploads/:filename', async (req, res) => {
   const rawName = path.basename(req.params.filename || '');
   if (!/^[A-Za-z0-9._-]+$/.test(rawName)) {
     return res.status(400).send('Invalid filename');
   }
-  const destPath = path.resolve(UPLOADS_DIR, rawName);
-  if (!destPath.startsWith(UPLOADS_DIR + path.sep)) {
-    return res.status(400).send('Invalid path');
-  }
 
   const fromNeon = await getUploadedImageFromNeon(rawName);
-  if (!fromNeon) {
-    return res.status(404).send('Not found');
+  if (fromNeon) {
+    res.setHeader('Content-Type', fromNeon.mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    return res.send(fromNeon.data);
   }
 
-  try {
-    if (!fs.existsSync(destPath)) {
-      fs.writeFileSync(destPath, fromNeon.data);
-    }
-  } catch {
-    // Ignore local cache write error
+  const destPath = path.resolve(UPLOADS_DIR, rawName);
+  if (destPath.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(destPath)) {
+    return res.sendFile(destPath);
   }
-
-  res.setHeader('Content-Type', fromNeon.mimeType);
-  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-  return res.send(fromNeon.data);
+  return res.status(404).send('Not found');
 });
 
+// Serve static images from public/images/
 app.use(
-  '/src/assets/images',
-  express.static(path.resolve(__dirname, 'src/assets/images'), { maxAge: '30d' })
+  '/images',
+  express.static(path.resolve(__dirname, 'public/images'), { maxAge: '30d' })
 );
 
-// All Data Endpoint
+// All Data Endpoint (reads directly from Neon PostgreSQL)
 app.get('/api/all-data', async (_req, res) => {
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
   res.json({
     databaseMode: isNeonConnected() ? 'neon' : 'local',
     neonConfigured: isNeonConfigured(),
@@ -798,11 +740,16 @@ app.get('/api/all-data', async (_req, res) => {
 
 // Company Profile API
 app.get('/api/company-profile', async (_req, res) => {
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
   res.json({ profile: companyProfile });
 });
 
 app.post('/api/company-profile', async (req, res) => {
+  const session = await getValidSession(req);
+  if (!session) {
+    return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
+  }
+  await refreshFromNeon();
   companyProfile = { ...(companyProfile || {}), ...req.body };
   await saveProfile();
   broadcastToTarget('all', {
@@ -814,13 +761,20 @@ app.post('/api/company-profile', async (req, res) => {
 
 // Services API
 app.get('/api/services', async (_req, res) => {
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
   res.json({ services: servicesData });
 });
 
 app.post('/api/services', async (req, res) => {
+  const session = await getValidSession(req);
+  if (!session) {
+    return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
+  }
   if (Array.isArray(req.body.services)) {
-    servicesData = req.body.services;
+    servicesData = req.body.services.map((s: any) => ({
+      ...s,
+      image_url: normalizeImageUrl(s.image_url),
+    }));
     await saveServices();
     broadcastToTarget('all', { type: 'services:updated', services: servicesData });
     return res.json({ success: true, count: servicesData.length });
@@ -830,13 +784,22 @@ app.post('/api/services', async (req, res) => {
 
 // Reports API
 app.get('/api/reports', async (_req, res) => {
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
   res.json({ reports: reportsData });
 });
 
 app.post('/api/reports', async (req, res) => {
+  const session = await getValidSession(req);
+  if (!session) {
+    return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
+  }
   if (Array.isArray(req.body.reports)) {
-    reportsData = req.body.reports;
+    reportsData = req.body.reports.map((r: any) => ({
+      ...r,
+      images: Array.isArray(r.images)
+        ? r.images.map((img: string) => normalizeImageUrl(img)).filter(Boolean)
+        : [],
+    }));
     await saveReports();
     broadcastToTarget('all', { type: 'reports:updated', reports: reportsData });
     return res.json({ success: true, count: reportsData.length });
@@ -846,13 +809,20 @@ app.post('/api/reports', async (req, res) => {
 
 // Media API
 app.get('/api/media', async (_req, res) => {
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
   res.json({ media: mediaData });
 });
 
 app.post('/api/media', async (req, res) => {
+  const session = await getValidSession(req);
+  if (!session) {
+    return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
+  }
   if (Array.isArray(req.body.media)) {
-    mediaData = req.body.media;
+    mediaData = req.body.media.map((m: any) => ({
+      ...m,
+      url: normalizeImageUrl(m.url),
+    }));
     await saveMedia();
     broadcastToTarget('all', { type: 'media:updated', media: mediaData });
     return res.json({ success: true, count: mediaData.length });
@@ -862,7 +832,7 @@ app.post('/api/media', async (req, res) => {
 
 // Admin Users API (never exposes password hashes)
 app.get('/api/admin-users', async (_req, res) => {
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
   res.json({ adminUsers: adminUsersData });
 });
 
@@ -871,7 +841,7 @@ app.post('/api/admin-users', async (req, res) => {
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
 
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
@@ -916,7 +886,7 @@ app.put('/api/admin-users/:id', async (req, res) => {
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
 
   const { id } = req.params;
   const existing = adminUsersData.find((u) => u.id === id);
@@ -970,7 +940,7 @@ app.delete('/api/admin-users/:id', async (req, res) => {
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
 
   const { id } = req.params;
   if (adminUsersData.length <= 1) {
@@ -994,7 +964,7 @@ app.delete('/api/admin-users/:id', async (req, res) => {
 
 // REST Comments API routes
 app.get('/api/comments', async (req, res) => {
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
   const targetId = req.query.targetId as string;
   if (!targetId || targetId === 'all') {
     return res.json({ comments });
@@ -1033,7 +1003,7 @@ app.post('/api/comments', async (req, res) => {
 
 app.post('/api/comments/:id/like', async (req, res) => {
   const commentId = req.params.id;
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
   const target = comments.find((c) => c.id === commentId);
   if (target) {
     target.likes = (target.likes || 0) + 1;
@@ -1051,8 +1021,12 @@ app.post('/api/comments/:id/like', async (req, res) => {
 });
 
 app.delete('/api/comments/:id', async (req, res) => {
+  const session = await getValidSession(req);
+  if (!session) {
+    return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
+  }
   const commentId = req.params.id;
-  await refreshFromNeonIfServerless();
+  await refreshFromNeon();
   const target = comments.find((c) => c.id === commentId);
   const targetId = target ? target.targetId : 'all';
   comments = comments.filter((c) => c.id !== commentId);

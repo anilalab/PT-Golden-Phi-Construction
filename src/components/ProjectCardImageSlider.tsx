@@ -22,7 +22,7 @@ export const ProjectCardImageSlider: React.FC<ProjectCardImageSliderProps> = ({
 
   // Clean list of unique valid images
   const validImages = images && images.length > 0 ? Array.from(new Set(images.filter(Boolean))) : [];
-  const displayImages = validImages.length > 0 ? validImages : ['/src/assets/images/hero_luxury_modern_mansion_1791637147192.jpg'];
+  const displayImages = validImages.length > 0 ? validImages : ['/images/hero_luxury_modern_mansion_1791637147192.jpg'];
   const hasMultiple = displayImages.length > 1;
   const safeIndex = Math.min(currentIndex, Math.max(0, displayImages.length - 1));
 

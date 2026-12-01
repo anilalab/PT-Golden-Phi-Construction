@@ -153,16 +153,16 @@ export const INITIAL_PROJECTS: Project[] = [
       'Pembangunan hunian villa kontemporer modern 3 lantai dengan fasad batu granit hitam, aksen kayu jati, serta infinity pool berpanorama bukit.',
     full_desc:
       'The Golden Crest Villa dirancang dan dibangun dari tanah matang hingga serah terima kunci. Mengusung konsep modern organic luxury, bangunan ini mengoptimalkan pencahayaan alami melalui curtain wall kaca low-e temper serta fasad batu alam basaltic lokal yang dipadukan dengan kisi-kisi louvers logam warna emas khas GPC. Dilengkapi dengan sistem smart lighting, insulasi termal atap, dan kolam renang tanpa batas tepi.',
-    cover_image: '/src/assets/images/hero_luxury_modern_mansion_1791637147192.jpg',
+    cover_image: '/images/hero_luxury_modern_mansion_1791637147192.jpg',
     gallery_images: [
-      '/src/assets/images/hero_luxury_modern_mansion_1791637147192.jpg',
+      '/images/hero_luxury_modern_mansion_1791637147192.jpg',
       'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=1600&q=80',
       'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1600&q=80',
       'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1600&q=80'
     ],
     before_image: 'https://images.unsplash.com/photo-1541888946425-d0fbb18615f3?auto=format&fit=crop&w=1200&q=80',
     progress_image: 'https://images.unsplash.com/photo-1503387762-592deb58ef4e?auto=format&fit=crop&w=1200&q=80',
-    after_image: '/src/assets/images/hero_luxury_modern_mansion_1791637147192.jpg',
+    after_image: '/images/hero_luxury_modern_mansion_1791637147192.jpg',
     land_area: '650 m²',
     building_area: '520 m²',
     client_type: 'Private Residence',
@@ -182,15 +182,15 @@ export const INITIAL_PROJECTS: Project[] = [
       'Rumah tinggal 2 lantai bernuansa tropis modern dengan dinding batu alam andesit hitam bakar, fasad kayu ulin kalimantan, dan courtyard hijau asri.',
     full_desc:
       'Proyek hunian mewah di area eksklusif Jakarta Selatan yang mengedepankan sirkulasi udara silang dan ketenangan privat. Struktur beton bertulang mutu tinggi K-350 dengan waterproofing membran bakar pada seluruh area dak beton. Seluruh kusen menggunakan alumunium thermal break profil eropa dengan kaca laminasi kedap suara.',
-    cover_image: '/src/assets/images/project_house_modern_minimalist_1791637161957.jpg',
+    cover_image: '/images/project_house_modern_minimalist_1791637161957.jpg',
     gallery_images: [
-      '/src/assets/images/project_house_modern_minimalist_1791637161957.jpg',
+      '/images/project_house_modern_minimalist_1791637161957.jpg',
       'https://images.unsplash.com/photo-1600585152220-90363fe7e115?auto=format&fit=crop&w=1600&q=80',
       'https://images.unsplash.com/photo-1600566753376-12c8ab7fb75b?auto=format&fit=crop&w=1600&q=80'
     ],
     before_image: 'https://images.unsplash.com/photo-1590496793929-36417d3117de?auto=format&fit=crop&w=1200&q=80',
     progress_image: 'https://images.unsplash.com/photo-1589939705384-5185137a7f0f?auto=format&fit=crop&w=1200&q=80',
-    after_image: '/src/assets/images/project_house_modern_minimalist_1791637161957.jpg',
+    after_image: '/images/project_house_modern_minimalist_1791637161957.jpg',
     land_area: '420 m²',
     building_area: '380 m²',
     client_type: 'Private Residence',
@@ -210,9 +210,9 @@ export const INITIAL_PROJECTS: Project[] = [
       'Pekerjaan spesialis interior ruang tamu dan ruang keluarga high-ceiling dengan marmer Portoro Gold Italia, aksen kuningan satin, dan tata cahaya arsitektural.',
     full_desc:
       'Transformasi interior total untuk hunian bergengsi di kawasan Menteng. Tim spesialis interior GPC memproduksi bespoke cabinetry dengan veneer ebony macassar, wall paneling dengan list kuningan solid, serta instalasi perapian uap air modern. Pencahayaan diintegrasikan dengan DALI automation system untuk skenario mood malam hari.',
-    cover_image: '/src/assets/images/project_interior_luxury_living_1791637175940.jpg',
+    cover_image: '/images/project_interior_luxury_living_1791637175940.jpg',
     gallery_images: [
-      '/src/assets/images/project_interior_luxury_living_1791637175940.jpg',
+      '/images/project_interior_luxury_living_1791637175940.jpg',
       'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1600&q=80',
       'https://images.unsplash.com/photo-1600566752355-35792bedcfea?auto=format&fit=crop&w=1600&q=80',
       'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1600&q=80'
@@ -236,15 +236,15 @@ export const INITIAL_PROJECTS: Project[] = [
       'Renovasi total fasad eksterior hunian klasik menjadi arsitektur tropis kontemporer dengan screen louver emas dan kolam refleksi air.',
     full_desc:
       'Renovasi struktural dan arsitektural yang mengubah rumah lama tahun 2000-an menjadi mahakarya modern. Penambahan kantilever baja WF, penguatan kolom utama, pemasangan kisi-kisi alumunium powder coating gold champagne, serta penataan lansekap kolam refleksi dengan pencahayaan LED submerged waterproof.',
-    cover_image: '/src/assets/images/project_facade_renovation_classic_1791637189886.jpg',
+    cover_image: '/images/project_facade_renovation_classic_1791637189886.jpg',
     gallery_images: [
-      '/src/assets/images/project_facade_renovation_classic_1791637189886.jpg',
+      '/images/project_facade_renovation_classic_1791637189886.jpg',
       'https://images.unsplash.com/photo-1600573472592-401b489a3cdc?auto=format&fit=crop&w=1600&q=80',
       'https://images.unsplash.com/photo-1600585154526-990dced4db0d?auto=format&fit=crop&w=1600&q=80'
     ],
     before_image: 'https://images.unsplash.com/photo-1513694203232-719a280e022f?auto=format&fit=crop&w=1200&q=80',
     progress_image: 'https://images.unsplash.com/photo-1541888946425-d0fbb18615f3?auto=format&fit=crop&w=1200&q=80',
-    after_image: '/src/assets/images/project_facade_renovation_classic_1791637189886.jpg',
+    after_image: '/images/project_facade_renovation_classic_1791637189886.jpg',
     land_area: '350 m²',
     building_area: '300 m²',
     client_type: 'Private Residence',
@@ -328,7 +328,7 @@ export const INITIAL_SERVICES: ServiceItem[] = [
       'Laporan Progres Berkala & Transparansi Anggaran'
     ],
     icon_name: 'Building2',
-    image_url: '/src/assets/images/hero_luxury_modern_mansion_1791637147192.jpg',
+    image_url: '/images/hero_luxury_modern_mansion_1791637147192.jpg',
     published_status: 'Published',
     order_num: 1
   },
@@ -348,7 +348,7 @@ export const INITIAL_SERVICES: ServiceItem[] = [
       'Seleksi Material Mewah Tahan Lembap'
     ],
     icon_name: 'Home',
-    image_url: '/src/assets/images/project_interior_luxury_living_1791637175940.jpg',
+    image_url: '/images/project_interior_luxury_living_1791637175940.jpg',
     published_status: 'Published',
     order_num: 2
   },
@@ -368,7 +368,7 @@ export const INITIAL_SERVICES: ServiceItem[] = [
       'Minim Gangguan Terhadap Lingkungan Sekitar'
     ],
     icon_name: 'Compass',
-    image_url: '/src/assets/images/project_facade_renovation_classic_1791637189886.jpg',
+    image_url: '/images/project_facade_renovation_classic_1791637189886.jpg',
     published_status: 'Published',
     order_num: 3
   },
@@ -388,7 +388,7 @@ export const INITIAL_SERVICES: ServiceItem[] = [
       'Penangkal Petir Elektrostatis & Grounding < 1 Ohm'
     ],
     icon_name: 'Zap',
-    image_url: '/src/assets/images/project_house_modern_minimalist_1791637161957.jpg',
+    image_url: '/images/project_house_modern_minimalist_1791637161957.jpg',
     published_status: 'Published',
     order_num: 4
   }
@@ -414,8 +414,8 @@ export const INITIAL_REPORTS: Report[] = [
     doc_url: '#',
     doc_name: 'GPC-BAST-Maret-2026-Golden-Crest.pdf',
     images: [
-      '/src/assets/images/hero_luxury_modern_mansion_1791637147192.jpg',
-      '/src/assets/images/project_house_modern_minimalist_1791637161957.jpg'
+      '/images/hero_luxury_modern_mansion_1791637147192.jpg',
+      '/images/project_house_modern_minimalist_1791637161957.jpg'
     ],
     created_at: '2026-03-25T10:00:00Z',
     updated_at: '2026-03-25T10:00:00Z'
@@ -439,7 +439,7 @@ export const INITIAL_REPORTS: Report[] = [
     doc_url: '#',
     doc_name: 'GPC-Progres-Februari-2026-Menteng.pdf',
     images: [
-      '/src/assets/images/project_interior_luxury_living_1791637175940.jpg'
+      '/images/project_interior_luxury_living_1791637175940.jpg'
     ],
     created_at: '2026-02-28T09:00:00Z',
     updated_at: '2026-02-28T09:00:00Z'
@@ -463,7 +463,7 @@ export const INITIAL_REPORTS: Report[] = [
     doc_url: '#',
     doc_name: 'GPC-QC-Januari-2026-Sentul.pdf',
     images: [
-      '/src/assets/images/project_facade_renovation_classic_1791637189886.jpg'
+      '/images/project_facade_renovation_classic_1791637189886.jpg'
     ],
     created_at: '2026-01-30T11:00:00Z',
     updated_at: '2026-01-30T11:00:00Z'
@@ -487,7 +487,7 @@ export const INITIAL_REPORTS: Report[] = [
     doc_url: '#',
     doc_name: 'GPC-MEP-Desember-2025-Kebayoran.pdf',
     images: [
-      '/src/assets/images/project_house_modern_minimalist_1791637161957.jpg'
+      '/images/project_house_modern_minimalist_1791637161957.jpg'
     ],
     created_at: '2025-12-28T09:30:00Z',
     updated_at: '2025-12-28T09:30:00Z'
@@ -511,7 +511,7 @@ export const INITIAL_REPORTS: Report[] = [
     doc_url: '#',
     doc_name: 'GPC-K3-November-2025.pdf',
     images: [
-      '/src/assets/images/project_facade_renovation_classic_1791637189886.jpg'
+      '/images/project_facade_renovation_classic_1791637189886.jpg'
     ],
     created_at: '2025-11-25T08:00:00Z',
     updated_at: '2025-11-25T08:00:00Z'
@@ -521,7 +521,7 @@ export const INITIAL_REPORTS: Report[] = [
 export const INITIAL_MEDIA_IMAGES: MediaImage[] = [
   {
     id: 'media-01',
-    url: '/src/assets/images/hero_luxury_modern_mansion_1791637147192.jpg',
+    url: '/images/hero_luxury_modern_mansion_1791637147192.jpg',
     name: 'Villa Sentul Luxury Mansion Exterior',
     category: 'proyek',
     project_id: 'gpc-prj-01',
@@ -530,7 +530,7 @@ export const INITIAL_MEDIA_IMAGES: MediaImage[] = [
   },
   {
     id: 'media-02',
-    url: '/src/assets/images/project_house_modern_minimalist_1791637161957.jpg',
+    url: '/images/project_house_modern_minimalist_1791637161957.jpg',
     name: 'Modern Tropical Sanctuary Residence Kebayoran',
     category: 'proyek',
     project_id: 'gpc-prj-02',
@@ -539,7 +539,7 @@ export const INITIAL_MEDIA_IMAGES: MediaImage[] = [
   },
   {
     id: 'media-03',
-    url: '/src/assets/images/project_interior_luxury_living_1791637175940.jpg',
+    url: '/images/project_interior_luxury_living_1791637175940.jpg',
     name: 'The Onyx & Gold Grand Salon Marble Wall',
     category: 'interior',
     project_id: 'gpc-prj-03',
@@ -548,7 +548,7 @@ export const INITIAL_MEDIA_IMAGES: MediaImage[] = [
   },
   {
     id: 'media-04',
-    url: '/src/assets/images/project_facade_renovation_classic_1791637189886.jpg',
+    url: '/images/project_facade_renovation_classic_1791637189886.jpg',
     name: 'Revitalisasi Fasad & Louver Gold Champagne',
     category: 'arsitektur',
     project_id: 'gpc-prj-04',
