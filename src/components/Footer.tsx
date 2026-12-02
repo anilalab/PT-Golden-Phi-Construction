@@ -1,7 +1,7 @@
 import React from 'react';
 import { GPCLogo } from './GPCLogo';
 import { useData } from '../context/DataContext';
-import { MapPin, Mail, Phone, Lock, FileText, CheckCircle2 } from 'lucide-react';
+import { MapPin, Mail, Phone, CheckCircle2 } from 'lucide-react';
 
 interface FooterProps {
   onNavigate: (page: string) => void;
@@ -101,14 +101,6 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
               </li>
               <li>
                 <button
-                  onClick={() => onNavigate('laporan')}
-                  className="hover:text-[#F5D76E] transition-colors"
-                >
-                  Dokumentasi & Laporan Publik
-                </button>
-              </li>
-              <li>
-                <button
                   onClick={() => onNavigate('kontak')}
                   className="hover:text-[#F5D76E] transition-colors"
                 >
@@ -175,13 +167,6 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
               className="hover:text-neutral-300 transition-colors"
             >
               Tentang GPC
-            </button>
-            <button
-              onClick={() => onNavigate('laporan')}
-              className="hover:text-neutral-300 transition-colors flex items-center gap-1"
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Transparansi Mutu</span>
             </button>
             {/* Discreet stealth architectural glyph for owner portal */}
             <button

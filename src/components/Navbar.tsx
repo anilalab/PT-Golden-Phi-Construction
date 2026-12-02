@@ -17,7 +17,6 @@ export const Navbar: React.FC<NavbarProps> = ({ currentPage, onNavigate }) => {
     { id: 'tentang', label: 'Tentang Kami' },
     { id: 'portofolio', label: 'Portofolio' },
     { id: 'layanan', label: 'Layanan' },
-    { id: 'laporan', label: 'Laporan Publik' },
     { id: 'kontak', label: 'Kontak' },
   ];
 

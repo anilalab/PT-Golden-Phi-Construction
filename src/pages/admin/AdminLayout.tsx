@@ -4,10 +4,8 @@ import { GPCLogo } from '../../components/GPCLogo';
 import {
   LayoutDashboard,
   FolderKanban,
-  FileText,
   Wrench,
   Building,
-  Settings,
   LogOut,
   ExternalLink,
   Menu,
@@ -39,7 +37,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     { id: 'overview', label: 'Ringkasan Dashboard', icon: LayoutDashboard },
     { id: 'projects', label: 'Kelola Proyek Rumah', icon: FolderKanban },
     { id: 'media', label: 'Galeri & Kelola Foto', icon: ImageIcon },
-    { id: 'reports', label: 'Laporan Bulanan & Mutu', icon: FileText },
     { id: 'services', label: 'Kelola Layanan', icon: Wrench },
     { id: 'profile', label: 'Profil Perusahaan', icon: Building },
     { id: 'admins', label: 'Kelola Akun Admin', icon: Users },

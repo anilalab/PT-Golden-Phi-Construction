@@ -183,7 +183,16 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         setReports(cleanReports);
       }
       if (serverData.profile) {
-        setCompanyProfile((prev) => ({ ...prev, ...serverData.profile }));
+        const normalizedProfile = {
+          ...serverData.profile,
+          ...(serverData.profile.phone === '+62 812-8899-7726' || !serverData.profile.phone
+            ? { phone: '081296159086' }
+            : {}),
+          ...(serverData.profile.whatsapp === '6281288997726' || !serverData.profile.whatsapp
+            ? { whatsapp: '6281296159086' }
+            : {}),
+        };
+        setCompanyProfile((prev) => ({ ...prev, ...normalizedProfile }));
       }
     };
 
@@ -244,7 +253,16 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               mediaRef.current = cleanMedia;
               setMediaImages(cleanMedia);
             } else if (msg.type === 'profile:updated' && msg.profile) {
-              setCompanyProfile((prev) => ({ ...prev, ...msg.profile }));
+              const normalizedProfile = {
+                ...msg.profile,
+                ...(msg.profile.phone === '+62 812-8899-7726' || !msg.profile.phone
+                  ? { phone: '081296159086' }
+                  : {}),
+                ...(msg.profile.whatsapp === '6281288997726' || !msg.profile.whatsapp
+                  ? { whatsapp: '6281296159086' }
+                  : {}),
+              };
+              setCompanyProfile((prev) => ({ ...prev, ...normalizedProfile }));
             } else if (msg.type === 'services:updated' && Array.isArray(msg.services)) {
               servicesRef.current = msg.services;
               setServices(msg.services);

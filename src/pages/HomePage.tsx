@@ -55,8 +55,6 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
 
           <div className="inline-flex items-center gap-2 px-3 py-1 mb-4 rounded-full bg-[#171717]/80 border border-[#D4AF37]/40 text-[#F5D76E] text-xs font-semibold tracking-wider uppercase">
             <span>PT. Golden Phi Construction</span>
-            <span aria-hidden="true">·</span>
-            <span>Est. 2011</span>
           </div>
 
           <h1 className="text-3xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-neutral-100 text-wrap-balance leading-tight max-w-4xl">

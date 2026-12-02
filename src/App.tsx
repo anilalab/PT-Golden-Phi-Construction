@@ -10,7 +10,6 @@ import { AboutPage } from './pages/AboutPage';
 import { PortfolioPage } from './pages/PortfolioPage';
 import { ProjectDetailPage } from './pages/ProjectDetailPage';
 import { ServicesPage } from './pages/ServicesPage';
-import { ReportsPage } from './pages/ReportsPage';
 import { ContactPage } from './pages/ContactPage';
 
 // Admin Pages
@@ -19,7 +18,6 @@ import { AdminLayout } from './pages/admin/AdminLayout';
 import { AdminOverview } from './pages/admin/AdminOverview';
 import { AdminProjects } from './pages/admin/AdminProjects';
 import { AdminProjectForm } from './pages/admin/AdminProjectForm';
-import { AdminReports } from './pages/admin/AdminReports';
 import { AdminServices } from './pages/admin/AdminServices';
 import { AdminMediaLibrary } from './pages/admin/AdminMediaLibrary';
 import { AdminCompanyProfile } from './pages/admin/AdminCompanyProfile';
@@ -47,7 +45,7 @@ function AppContent() {
         const pId = hash.replace('proyek/', '');
         setSelectedProjectId(pId);
         setCurrentPage('proyek-detail');
-      } else if (['beranda', 'tentang', 'portofolio', 'layanan', 'laporan', 'kontak'].includes(hash)) {
+      } else if (['beranda', 'tentang', 'portofolio', 'layanan', 'kontak'].includes(hash)) {
         setCurrentPage(hash);
       }
     };
@@ -148,7 +146,6 @@ function AppContent() {
           />
         )}
         {adminTab === 'media' && <AdminMediaLibrary />}
-        {adminTab === 'reports' && <AdminReports />}
         {adminTab === 'services' && <AdminServices />}
         {adminTab === 'profile' && <AdminCompanyProfile />}
         {adminTab === 'admins' && <AdminUsers />}
@@ -173,7 +170,6 @@ function AppContent() {
           />
         )}
         {currentPage === 'layanan' && <ServicesPage onNavigate={handleNavigate} />}
-        {currentPage === 'laporan' && <ReportsPage onNavigate={handleNavigate} />}
         {currentPage === 'kontak' && <ContactPage />}
       </main>
 

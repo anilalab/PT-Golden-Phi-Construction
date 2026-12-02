@@ -119,8 +119,8 @@ export const INITIAL_COMPANY_PROFILE: CompanyProfile = {
   ],
   address: 'Jl. Simbang 1 No.45, Kel. Kaliabang Tengah, Kec. Bekasi Utara, Kota Bekasi',
   email: 'goldenphiconstruction@gmail.com',
-  phone: '+62 812-8899-7726',
-  whatsapp: '6281288997726',
+  phone: '081296159086',
+  whatsapp: '6281296159086',
   maps_url: 'https://maps.google.com/?q=Kaliabang+Tengah+Bekasi+Utara',
   legalities: {
     akta_pendirian: 'No. AHU-542.AH.02.01. Tahun 2011 / Asep Heryanto. SH, MKn',

@@ -6,14 +6,8 @@ import {
   FolderKanban,
   CheckCircle2,
   Clock,
-  FileText,
-  Wrench,
-  Building,
   Plus,
   ArrowUpRight,
-  TrendingUp,
-  Calendar,
-  Layers,
   Users,
   Image as ImageIcon,
   Camera,
@@ -29,7 +23,7 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
   onNavigateTab,
   onOpenProjectForm,
 }) => {
-  const { projects, reports, services, companyProfile, adminUsers, mediaImages } = useData();
+  const { projects, services, companyProfile, adminUsers, mediaImages } = useData();
 
   const [isPhotoStudioOpen, setIsPhotoStudioOpen] = useState(false);
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | undefined>(undefined);
@@ -120,17 +114,17 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
           <div className="mt-2 text-[11px] text-neutral-400">Sedang aktif di lapangan</div>
         </div>
 
-        {/* Total Laporan & Layanan */}
+        {/* Total Galeri Media & Layanan */}
         <div className="p-5 rounded-xl bg-[#111111] border border-neutral-800">
           <div className="flex items-center justify-between text-neutral-400 mb-2">
-            <span className="text-xs uppercase tracking-wider">Laporan & Media</span>
-            <FileText className="w-4 h-4 text-[#D4AF37]" />
+            <span className="text-xs uppercase tracking-wider">Galeri Media</span>
+            <ImageIcon className="w-4 h-4 text-[#D4AF37]" />
           </div>
           <div className="text-3xl font-extrabold font-serif-luxury text-neutral-100 tabular-nums">
-            {reports.length}
+            {mediaImages.length}
           </div>
           <div className="mt-2 text-[11px] text-neutral-400">
-            {mediaImages.length} Foto Galeri · {reports.length} Laporan Bulanan
+            Foto Galeri · {services.length} Layanan
           </div>
         </div>
 
@@ -220,7 +214,7 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
       </div>
 
       {/* Quick Actions Shortcuts */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <button
           onClick={() => onNavigateTab('projects')}
           className="p-3.5 rounded-xl bg-[#131313] border border-neutral-800 hover:border-[#D4AF37]/50 text-left transition-all group flex items-center justify-between"
@@ -239,17 +233,6 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
           <div>
             <div className="text-xs text-[#F5D76E] font-semibold">Galeri & Foto</div>
             <div className="text-[10px] text-neutral-400 mt-0.5">Upload & hapus foto</div>
-          </div>
-          <ArrowUpRight className="w-3.5 h-3.5 text-neutral-500 group-hover:text-[#F5D76E] transition-colors" />
-        </button>
-
-        <button
-          onClick={() => onNavigateTab('reports')}
-          className="p-3.5 rounded-xl bg-[#131313] border border-neutral-800 hover:border-[#D4AF37]/50 text-left transition-all group flex items-center justify-between"
-        >
-          <div>
-            <div className="text-xs text-[#D4AF37] font-semibold">Laporan Bulanan</div>
-            <div className="text-[10px] text-neutral-400 mt-0.5">Jan - Des & Mutu QC</div>
           </div>
           <ArrowUpRight className="w-3.5 h-3.5 text-neutral-500 group-hover:text-[#F5D76E] transition-colors" />
         </button>
