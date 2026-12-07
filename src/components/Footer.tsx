@@ -160,24 +160,6 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             </button>
             <span>{companyProfile.footer_copyright.replace(/^©\s*/, '')}</span>
           </div>
-
-          <div className="flex items-center gap-6">
-            <button
-              onClick={() => onNavigate('tentang')}
-              className="hover:text-neutral-300 transition-colors"
-            >
-              Tentang GPC
-            </button>
-            {/* Discreet stealth architectural glyph for owner portal */}
-            <button
-              onClick={() => onNavigate('admin-login')}
-              className="text-neutral-700 hover:text-[#D4AF37]/70 transition-colors focus:outline-none p-1"
-              title="Verifikasi Mutu & Sistem"
-              aria-label="Akses Sistem"
-            >
-              ✦
-            </button>
-          </div>
         </div>
       </div>
     </footer>
