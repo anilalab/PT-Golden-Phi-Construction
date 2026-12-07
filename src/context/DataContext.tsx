@@ -183,13 +183,15 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         setReports(cleanReports);
       }
       if (serverData.profile) {
+        const legacyPhones = new Set(['+62 812-8899-7726', '081296159086']);
+        const legacyWhatsapps = new Set(['6281288997726', '6281296159086', '081296159086']);
         const normalizedProfile = {
           ...serverData.profile,
-          ...(serverData.profile.phone === '+62 812-8899-7726' || !serverData.profile.phone
-            ? { phone: '081296159086' }
+          ...(legacyPhones.has(serverData.profile.phone) || !serverData.profile.phone
+            ? { phone: '+62 857-1224-9699' }
             : {}),
-          ...(serverData.profile.whatsapp === '6281288997726' || !serverData.profile.whatsapp
-            ? { whatsapp: '6281296159086' }
+          ...(legacyWhatsapps.has(serverData.profile.whatsapp) || !serverData.profile.whatsapp
+            ? { whatsapp: '6285712249699' }
             : {}),
         };
         setCompanyProfile((prev) => ({ ...prev, ...normalizedProfile }));
@@ -253,13 +255,15 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               mediaRef.current = cleanMedia;
               setMediaImages(cleanMedia);
             } else if (msg.type === 'profile:updated' && msg.profile) {
+              const legacyPhones = new Set(['+62 812-8899-7726', '081296159086']);
+              const legacyWhatsapps = new Set(['6281288997726', '6281296159086', '081296159086']);
               const normalizedProfile = {
                 ...msg.profile,
-                ...(msg.profile.phone === '+62 812-8899-7726' || !msg.profile.phone
-                  ? { phone: '081296159086' }
+                ...(legacyPhones.has(msg.profile.phone) || !msg.profile.phone
+                  ? { phone: '+62 857-1224-9699' }
                   : {}),
-                ...(msg.profile.whatsapp === '6281288997726' || !msg.profile.whatsapp
-                  ? { whatsapp: '6281296159086' }
+                ...(legacyWhatsapps.has(msg.profile.whatsapp) || !msg.profile.whatsapp
+                  ? { whatsapp: '6285712249699' }
                   : {}),
               };
               setCompanyProfile((prev) => ({ ...prev, ...normalizedProfile }));

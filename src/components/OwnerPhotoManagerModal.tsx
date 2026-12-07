@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useData } from '../context/DataContext';
 import { uploadCompressedImage } from '../utils/imageUploadService';
 import {
@@ -42,6 +42,12 @@ export const OwnerPhotoManagerModal: React.FC<OwnerPhotoManagerModalProps> = ({
     defaultProjectId || (projects[0]?.id || '')
   );
 
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedProjectId((prev) => defaultProjectId || prev || projects[0]?.id || '');
+    }
+  }, [isOpen, defaultProjectId, projects]);
+
   // Tab: upload file vs URL input
   const [uploadMode, setUploadMode] = useState<'upload' | 'url'>('upload');
 
@@ -77,7 +83,7 @@ export const OwnerPhotoManagerModal: React.FC<OwnerPhotoManagerModalProps> = ({
         const file = files[i];
         if (!file.type.startsWith('image/')) continue;
 
-        // Compress and upload image to server /uploads/ to avoid localStorage quota issues
+        // Upload image directly to Cloudinary and persist secure_url into Neon PostgreSQL
         const { url, compressedSizeKb } = await uploadCompressedImage(file, {
           maxWidth: 1600,
           maxHeight: 1200,
@@ -270,7 +276,7 @@ export const OwnerPhotoManagerModal: React.FC<OwnerPhotoManagerModalProps> = ({
                     </div>
                     <div className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold text-black bg-gradient-to-r from-[#F5D76E] via-[#D4AF37] to-[#AA821A] group-hover:brightness-110 shadow-md">
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>{isProcessing ? 'Mengompresi & Menyimpan...' : 'Pilih Foto dari Galeri / Kamera'}</span>
+                      <span>{isProcessing ? 'Mengunggah & Menyimpan...' : 'Pilih Foto dari Galeri / Kamera'}</span>
                     </div>
                   </div>
                   <input
@@ -523,6 +529,7 @@ export const OwnerPhotoManagerModal: React.FC<OwnerPhotoManagerModalProps> = ({
               <img
                 src={deleteConfirmImg}
                 alt="Foto akan dihapus"
+                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
             </div>
@@ -556,6 +563,7 @@ export const OwnerPhotoManagerModal: React.FC<OwnerPhotoManagerModalProps> = ({
             <img
               src={previewLightbox}
               alt="Preview"
+              referrerPolicy="no-referrer"
               className="max-w-full max-h-[85vh] object-contain rounded-lg shadow-2xl border border-[#D4AF37]/40"
             />
             <button

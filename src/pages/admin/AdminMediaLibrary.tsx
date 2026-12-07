@@ -39,6 +39,8 @@ export const AdminMediaLibrary: React.FC = () => {
   const [inputUrl, setInputUrl] = useState('');
   const [inputName, setInputName] = useState('');
   const [inputCat, setInputCat] = useState('proyek');
+  const [isUploading, setIsUploading] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
 
   // Lightbox
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -66,32 +68,65 @@ export const AdminMediaLibrary: React.FC = () => {
     setIsUrlModalOpen(false);
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
+  const uploadSelectedFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      try {
-        const { url, compressedSizeKb } = await uploadCompressedImage(file, {
-          maxWidth: 1600,
-          maxHeight: 1200,
-          quality: 0.82,
-        });
-        if (url) {
-          await addMediaImage({
-            url,
-            name: file.name.replace(/\.[^/.]+$/, ''),
-            category: 'proyek',
-            size_kb: compressedSizeKb,
-          });
+    setIsUploading(true);
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        if (!file.type.startsWith('image/')) {
+          notify(`File "${file.name}" bukan format gambar yang didukung.`, 'error');
+          continue;
         }
-      } catch (err) {
-        console.warn('Gagal memproses gambar:', file.name, err);
-        notify(`Gagal mengunggah foto "${file.name}".`, 'error');
+        try {
+          const { url, compressedSizeKb } = await uploadCompressedImage(file, {
+            maxWidth: 1600,
+            maxHeight: 1200,
+            quality: 0.82,
+          });
+          if (url) {
+            await addMediaImage({
+              url,
+              name: file.name.replace(/\.[^/.]+$/, ''),
+              category: 'proyek',
+              size_kb: compressedSizeKb,
+            });
+          }
+        } catch (err: any) {
+          console.warn('Gagal memproses gambar:', file.name, err);
+          notify(err?.message || `Gagal mengunggah foto "${file.name}".`, 'error');
+        }
       }
+    } finally {
+      setIsUploading(false);
     }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    await uploadSelectedFiles(files);
     e.target.value = '';
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isDragging) setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (isUploading) return;
+    await uploadSelectedFiles(e.dataTransfer.files);
   };
 
   const handleCopyUrl = (img: MediaImage) => {
@@ -108,12 +143,13 @@ export const AdminMediaLibrary: React.FC = () => {
     }
   };
 
-  const handleAssignToProject = (asCover: boolean) => {
-    if (!assignModalImage || !selectedProjectId) return;
+  const handleAssignToProject = async (asCover: boolean) => {
+    const targetProjectId = selectedProjectId || projects[0]?.id || '';
+    if (!assignModalImage || !targetProjectId) return;
     if (asCover) {
-      setProjectCoverImage(selectedProjectId, assignModalImage.url);
+      await setProjectCoverImage(targetProjectId, assignModalImage.url);
     } else {
-      addProjectImage(selectedProjectId, assignModalImage.url);
+      await addProjectImage(targetProjectId, assignModalImage.url);
     }
     setAssignModalImage(null);
   };
@@ -142,13 +178,18 @@ export const AdminMediaLibrary: React.FC = () => {
           </button>
 
           {/* Upload Trigger Button */}
-          <label className="px-5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider text-black bg-gradient-to-r from-[#F5D76E] via-[#D4AF37] to-[#AA821A] hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 shadow-md cursor-pointer shrink-0">
+          <label
+            className={`px-5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider text-black bg-gradient-to-r from-[#F5D76E] via-[#D4AF37] to-[#AA821A] hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 shadow-md cursor-pointer shrink-0 ${
+              isUploading ? 'opacity-60 pointer-events-none' : ''
+            }`}
+          >
             <Upload className="w-4 h-4" />
-            <span>Unggah Foto Baru</span>
+            <span>{isUploading ? 'Mengunggah...' : 'Unggah Foto Baru'}</span>
             <input
               type="file"
               multiple
               accept="image/*"
+              disabled={isUploading}
               onChange={handleFileUpload}
               className="hidden"
             />
@@ -157,26 +198,40 @@ export const AdminMediaLibrary: React.FC = () => {
       </div>
 
       {/* Upload Drag & Drop Banner */}
-      <div className="p-6 rounded-2xl bg-[#111111] border border-dashed border-[#D4AF37]/40 text-center space-y-3">
+      <div
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className={`p-6 rounded-2xl bg-[#111111] border border-dashed text-center space-y-3 transition-colors ${
+          isDragging ? 'border-[#F5D76E] bg-[#181818]' : 'border-[#D4AF37]/40'
+        }`}
+      >
         <div className="w-12 h-12 rounded-full bg-[#1A1A1A] border border-[#D4AF37]/30 flex items-center justify-center mx-auto text-[#F5D76E]">
           <ImageIcon className="w-6 h-6" />
         </div>
         <div>
           <h3 className="text-sm font-bold text-neutral-200">
-            Tarik & Lepas Foto di Sini, atau Pilih dari Perangkat
+            {isUploading
+              ? 'Sedang Mengunggah Foto ke Cloud...'
+              : 'Tarik & Lepas Foto di Sini, atau Pilih dari Perangkat'}
           </h3>
           <p className="text-xs text-neutral-400 mt-1">
             Mendukung file JPG, PNG, WEBP (bisa unggah beberapa foto sekaligus).
           </p>
         </div>
         <div>
-          <label className="inline-flex items-center gap-2 px-4 py-2 rounded bg-[#181818] border border-neutral-700 hover:border-[#D4AF37] text-xs font-semibold text-[#F5D76E] cursor-pointer transition-colors">
+          <label
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded bg-[#181818] border border-neutral-700 hover:border-[#D4AF37] text-xs font-semibold text-[#F5D76E] cursor-pointer transition-colors ${
+              isUploading ? 'opacity-60 pointer-events-none' : ''
+            }`}
+          >
             <Plus className="w-4 h-4" />
-            <span>Pilih File Gambar</span>
+            <span>{isUploading ? 'Mengunggah...' : 'Pilih File Gambar'}</span>
             <input
               type="file"
               multiple
               accept="image/*"
+              disabled={isUploading}
               onChange={handleFileUpload}
               className="hidden"
             />
@@ -309,6 +364,7 @@ export const AdminMediaLibrary: React.FC = () => {
               <img
                 src={assignModalImage.url}
                 alt="Selected"
+                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
             </div>
@@ -319,7 +375,7 @@ export const AdminMediaLibrary: React.FC = () => {
                   Pilih Proyek Sasaran:
                 </label>
                 <select
-                  value={selectedProjectId}
+                  value={selectedProjectId || projects[0]?.id || ''}
                   onChange={(e) => setSelectedProjectId(e.target.value)}
                   className="w-full px-3 py-2 bg-[#1A1A1A] border border-neutral-800 rounded text-neutral-200 focus:outline-none focus:border-[#D4AF37]"
                 >
@@ -447,6 +503,7 @@ export const AdminMediaLibrary: React.FC = () => {
                     <img
                       src={inputUrl}
                       alt="Preview"
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                       onError={(e) => {
                         (e.target as HTMLImageElement).src =

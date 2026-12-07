@@ -159,9 +159,12 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
               setAfterImage(url);
             }
           }
-        } catch (err) {
+        } catch (err: any) {
           console.warn('Gagal memproses gambar:', file.name, err);
-          notify(`Gagal memproses foto "${file.name}". Pastikan format JPG/PNG/WEBP valid.`, 'error');
+          notify(
+            err?.message || `Gagal mengunggah foto "${file.name}". Pastikan format JPG/PNG/WEBP valid.`,
+            'error'
+          );
         }
       }
 
@@ -853,7 +856,12 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                   </div>
                   <div className="aspect-[4/3] rounded bg-neutral-900 border border-neutral-800 overflow-hidden relative">
                     {beforeImage ? (
-                      <img src={beforeImage} alt="Sebelum" className="w-full h-full object-cover" />
+                      <img
+                        src={beforeImage}
+                        alt="Sebelum"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
                     ) : (
                       <div className="h-full flex items-center justify-center text-neutral-600 text-[11px]">
                         Belum ada foto
@@ -888,7 +896,12 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                   </div>
                   <div className="aspect-[4/3] rounded bg-neutral-900 border border-neutral-800 overflow-hidden relative">
                     {progressImage ? (
-                      <img src={progressImage} alt="Progres" className="w-full h-full object-cover" />
+                      <img
+                        src={progressImage}
+                        alt="Progres"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
                     ) : (
                       <div className="h-full flex items-center justify-center text-neutral-600 text-[11px]">
                         Belum ada foto
@@ -923,7 +936,12 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                   </div>
                   <div className="aspect-[4/3] rounded bg-neutral-900 border border-neutral-800 overflow-hidden relative">
                     {afterImage ? (
-                      <img src={afterImage} alt="Selesai" className="w-full h-full object-cover" />
+                      <img
+                        src={afterImage}
+                        alt="Selesai"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
                     ) : (
                       <div className="h-full flex items-center justify-center text-neutral-600 text-[11px]">
                         Belum ada foto
