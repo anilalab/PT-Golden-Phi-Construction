@@ -158,7 +158,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         projectsRef.current = clean;
         setProjects(clean);
       }
-      if (Array.isArray(serverData.media) && serverData.media.length > 0) {
+      if (Array.isArray(serverData.media) && (serverData.media.length > 0 || serverData.databaseMode === 'neon')) {
         const cleanMedia = serverData.media.map((m: MediaImage) => ({
           ...m,
           url: normalizeStaticImagePath(m.url),
@@ -303,7 +303,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     bootstrapFromServer();
     connectWebSocket();
-    pollTimer = setInterval(pollServerData, 15000);
+    pollTimer = setInterval(pollServerData, 60000);
 
     return () => {
       isMounted = false;

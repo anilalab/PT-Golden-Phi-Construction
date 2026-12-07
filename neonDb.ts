@@ -34,6 +34,8 @@ export function normalizeImageUrl(url?: string | null): string {
 
 let pool: Pool | null = null;
 let neonConnected = false;
+let schemaInitialized = false;
+let lastNeonError: string | null = null;
 
 export function isNeonConfigured(): boolean {
   return Boolean(getRawDbUrl());
@@ -41,6 +43,10 @@ export function isNeonConfigured(): boolean {
 
 export function isNeonConnected(): boolean {
   return neonConnected && pool !== null;
+}
+
+export function getLastNeonError(): string | null {
+  return lastNeonError;
 }
 
 export function getPool(): Pool | null {
@@ -55,10 +61,12 @@ export function getPool(): Pool | null {
       ssl: isLocalDb ? false : { rejectUnauthorized: true },
       max: 5,
       idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 15000,
+      connectionTimeoutMillis: 25000,
     });
     pool.on('error', (err) => {
       console.error('[Neon DB] Unexpected pool error:', err.message);
+      lastNeonError = err.message;
+      neonConnected = false;
     });
   }
   return pool;
@@ -68,13 +76,15 @@ export async function initNeonDatabase(): Promise<boolean> {
   const db = getPool();
   if (!db) {
     neonConnected = false;
+    lastNeonError = 'DATABASE_URL not configured';
     return false;
   }
 
   try {
     await db.query('SELECT 1');
 
-    await db.query(`
+    if (!schemaInitialized) {
+      await db.query(`
       CREATE TABLE IF NOT EXISTS gpc_company_profile (
         id TEXT PRIMARY KEY,
         data JSONB NOT NULL,
@@ -204,11 +214,15 @@ export async function initNeonDatabase(): Promise<boolean> {
       CREATE INDEX IF NOT EXISTS idx_gpc_reports_period ON gpc_reports(year, month);
       CREATE INDEX IF NOT EXISTS idx_gpc_sessions_expires ON gpc_admin_sessions(expires_at);
     `);
+      schemaInitialized = true;
+    }
 
     neonConnected = true;
+    lastNeonError = null;
     return true;
   } catch (err: any) {
-    console.error('[Neon DB] Initialization failed, using local fallback:', err?.message || err);
+    lastNeonError = `${err?.code ? `[${err.code}] ` : ''}${err?.message || String(err)}`;
+    console.error('[Neon DB] Initialization failed, using local fallback:', lastNeonError);
     neonConnected = false;
     return false;
   }
@@ -240,25 +254,26 @@ export async function loadAllFromNeon(): Promise<{
   const db = getPool();
   if (!db || !neonConnected) return null;
 
-  const [
-    projectsRes,
-    profileRes,
-    servicesRes,
-    reportsRes,
-    mediaRes,
-    commentsRes,
-    metaRes,
-    adminsRes,
-  ] = await Promise.all([
-    db.query('SELECT * FROM gpc_projects ORDER BY sort_order ASC, created_at DESC'),
-    db.query("SELECT data FROM gpc_company_profile WHERE id = 'main'"),
-    db.query('SELECT * FROM gpc_services ORDER BY order_num ASC'),
-    db.query('SELECT * FROM gpc_reports ORDER BY sort_order ASC, created_at DESC'),
-    db.query('SELECT * FROM gpc_media_images ORDER BY sort_order ASC, created_at DESC'),
-    db.query('SELECT * FROM gpc_comments ORDER BY created_at DESC'),
-    db.query("SELECT value FROM gpc_sync_meta WHERE key = 'sync_meta'"),
-    db.query('SELECT id, email, name, role, status, password_hash, created_at FROM gpc_admin_users ORDER BY created_at ASC'),
-  ]);
+  try {
+    const [
+      projectsRes,
+      profileRes,
+      servicesRes,
+      reportsRes,
+      mediaRes,
+      commentsRes,
+      metaRes,
+      adminsRes,
+    ] = await Promise.all([
+      db.query('SELECT * FROM gpc_projects ORDER BY sort_order ASC, created_at DESC'),
+      db.query("SELECT data FROM gpc_company_profile WHERE id = 'main'"),
+      db.query('SELECT * FROM gpc_services ORDER BY order_num ASC'),
+      db.query('SELECT * FROM gpc_reports ORDER BY sort_order ASC, created_at DESC'),
+      db.query('SELECT * FROM gpc_media_images ORDER BY sort_order ASC, created_at DESC'),
+      db.query('SELECT * FROM gpc_comments ORDER BY created_at DESC'),
+      db.query("SELECT value FROM gpc_sync_meta WHERE key = 'sync_meta'"),
+      db.query('SELECT id, email, name, role, status, password_hash, created_at FROM gpc_admin_users ORDER BY created_at ASC'),
+    ]);
 
   const projects = projectsRes.rows.map((r) => ({
     id: r.id,
@@ -367,17 +382,24 @@ export async function loadAllFromNeon(): Promise<{
     }
   }
 
-  return {
-    projects,
-    profile,
-    services,
-    reports,
-    media,
-    comments,
-    syncMeta,
-    adminUsers,
-    authHashes,
-  };
+    lastNeonError = null;
+    return {
+      projects,
+      profile,
+      services,
+      reports,
+      media,
+      comments,
+      syncMeta,
+      adminUsers,
+      authHashes,
+    };
+  } catch (err: any) {
+    lastNeonError = `${err?.code ? `[${err.code}] ` : ''}${err?.message || String(err)}`;
+    console.error('[Neon DB] Error loading data:', lastNeonError);
+    neonConnected = false;
+    return null;
+  }
 }
 
 export async function replaceProjectsInNeon(projects: any[]): Promise<void> {
