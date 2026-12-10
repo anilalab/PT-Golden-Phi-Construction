@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useData } from '../context/DataContext';
-import { uploadCompressedImage } from '../utils/imageUploadService';
+import {
+  uploadCompressedImage,
+  validateImageUrlInput,
+} from '../utils/imageUploadService';
+import { SafeImage } from './SafeImage';
 import {
   Upload,
   Link as LinkIcon,
@@ -94,11 +98,12 @@ export const OwnerPhotoManagerModal: React.FC<OwnerPhotoManagerModalProps> = ({
           // Add to project gallery
           await addProjectImage(selectedProjectId, url);
 
-          // Also register to general media library for owner reference
+          // Also register to general media library tied to this project
           await addMediaImage({
             url,
             name: `${currentProject?.title || 'Bangunan'} - ${file.name.replace(/\.[^/.]+$/, '')}`,
             category: 'proyek',
+            project_id: selectedProjectId,
             size_kb: compressedSizeKb,
           });
 
@@ -124,22 +129,29 @@ export const OwnerPhotoManagerModal: React.FC<OwnerPhotoManagerModalProps> = ({
     e.preventDefault();
     if (!urlInput.trim() || !selectedProjectId) return;
 
+    const validation = validateImageUrlInput(urlInput);
+    if (!validation.valid) {
+      notify(validation.error || 'URL foto tidak valid.', 'error');
+      return;
+    }
+
     setIsProcessing(true);
     try {
-      const trimmedUrl = urlInput.trim();
-      await addProjectImage(selectedProjectId, trimmedUrl);
+      const cleanUrl = validation.normalized;
+      await addProjectImage(selectedProjectId, cleanUrl);
 
       await addMediaImage({
-        url: trimmedUrl,
+        url: cleanUrl,
         name: photoCaption.trim() || `${currentProject?.title} - ${photoCategory}`,
         category: 'proyek',
+        project_id: selectedProjectId,
         size_kb: 350,
       });
 
       notify(`Foto bangunan berhasil dimasukkan!`, 'success');
       setUrlInput('');
       setPhotoCaption('');
-    } catch (err: any) {
+    } catch {
       notify('Gagal menambahkan foto dari URL', 'error');
     } finally {
       setIsProcessing(false);
@@ -407,10 +419,9 @@ export const OwnerPhotoManagerModal: React.FC<OwnerPhotoManagerModalProps> = ({
                           : 'border-neutral-800 hover:border-neutral-600'
                       }`}
                     >
-                      <img
+                      <SafeImage
                         src={imgUrl}
                         alt={`Bangunan ${idx + 1}`}
-                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
 
@@ -526,10 +537,9 @@ export const OwnerPhotoManagerModal: React.FC<OwnerPhotoManagerModalProps> = ({
               <strong className="text-white">{currentProject?.title}</strong>. Tindakan ini tidak dapat dibatalkan.
             </p>
             <div className="w-full h-24 rounded-lg overflow-hidden border border-neutral-800 bg-black">
-              <img
+              <SafeImage
                 src={deleteConfirmImg}
                 alt="Foto akan dihapus"
-                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
             </div>
@@ -560,10 +570,9 @@ export const OwnerPhotoManagerModal: React.FC<OwnerPhotoManagerModalProps> = ({
           onClick={() => setPreviewLightbox(null)}
         >
           <div className="relative max-w-4xl max-h-[85vh]">
-            <img
+            <SafeImage
               src={previewLightbox}
               alt="Preview"
-              referrerPolicy="no-referrer"
               className="max-w-full max-h-[85vh] object-contain rounded-lg shadow-2xl border border-[#D4AF37]/40"
             />
             <button

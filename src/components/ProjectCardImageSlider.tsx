@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight, Maximize2, Layers } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Maximize2 } from 'lucide-react';
+import { SafeImage } from './SafeImage';
 
 interface ProjectCardImageSliderProps {
   images: string[];
@@ -51,10 +52,9 @@ export const ProjectCardImageSlider: React.FC<ProjectCardImageSliderProps> = ({
   return (
     <div className={`relative ${aspectRatioClass} w-full overflow-hidden bg-neutral-900 group select-none`}>
       {/* Active Image */}
-      <img
+      <SafeImage
         src={displayImages[safeIndex] || displayImages[0]}
         alt={`${title} - Foto ${safeIndex + 1}`}
-        referrerPolicy="no-referrer"
         className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
       />
 

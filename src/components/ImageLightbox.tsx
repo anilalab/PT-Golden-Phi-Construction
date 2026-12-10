@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { X, ChevronLeft, ChevronRight } from 'lucide-react';
+import { SafeImage } from './SafeImage';
 
 interface ImageLightboxProps {
   images: string[];
@@ -68,10 +69,9 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
           </button>
         )}
 
-        <img
+        <SafeImage
           src={currentSrc}
           alt={title || 'Dokumentasi Proyek GPC'}
-          referrerPolicy="no-referrer"
           className="max-h-[82vh] max-w-[92vw] object-contain rounded-md shadow-2xl border border-neutral-800"
         />
 
@@ -99,10 +99,9 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
                   : 'border-neutral-800 opacity-60 hover:opacity-100'
               }`}
             >
-              <img
+              <SafeImage
                 src={img}
                 alt={`Thumbnail ${idx + 1}`}
-                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
             </button>

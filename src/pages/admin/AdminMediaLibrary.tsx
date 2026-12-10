@@ -2,7 +2,11 @@ import React, { useState } from 'react';
 import { useData } from '../../context/DataContext';
 import { MediaImage } from '../../types/database';
 import { ImageLightbox } from '../../components/ImageLightbox';
-import { uploadCompressedImage } from '../../utils/imageUploadService';
+import { SafeImage } from '../../components/SafeImage';
+import {
+  uploadCompressedImage,
+  validateImageUrlInput,
+} from '../../utils/imageUploadService';
 import {
   Upload,
   Trash2,
@@ -51,14 +55,19 @@ export const AdminMediaLibrary: React.FC = () => {
     return img.category === selectedCategory;
   });
 
-  const handleInsertUrl = (e: React.FormEvent) => {
+  const handleInsertUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputUrl.trim() || !inputName.trim()) {
       notify('Nama dan URL gambar wajib diisi.', 'error');
       return;
     }
-    addMediaImage({
-      url: inputUrl.trim(),
+    const validation = validateImageUrlInput(inputUrl);
+    if (!validation.valid) {
+      notify(validation.error || 'URL gambar tidak valid.', 'error');
+      return;
+    }
+    await addMediaImage({
+      url: validation.normalized,
       name: inputName.trim(),
       category: inputCat,
       size_kb: 450,
@@ -277,10 +286,9 @@ export const AdminMediaLibrary: React.FC = () => {
           >
             {/* Image Preview Container */}
             <div className="relative aspect-[4/3] w-full bg-neutral-900 overflow-hidden">
-              <img
+              <SafeImage
                 src={img.url}
                 alt={img.name}
-                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
               />
               <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
@@ -361,10 +369,9 @@ export const AdminMediaLibrary: React.FC = () => {
             </div>
 
             <div className="aspect-[16/9] rounded-lg overflow-hidden border border-neutral-800 bg-neutral-900">
-              <img
+              <SafeImage
                 src={assignModalImage.url}
                 alt="Selected"
-                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
             </div>
@@ -500,15 +507,10 @@ export const AdminMediaLibrary: React.FC = () => {
                 <div className="space-y-1">
                   <div className="text-[10px] text-neutral-400">Pratinjau:</div>
                   <div className="aspect-[16/9] rounded-lg overflow-hidden border border-neutral-800 bg-neutral-900">
-                    <img
+                    <SafeImage
                       src={inputUrl}
                       alt="Preview"
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src =
-                          'https://placehold.co/600x400/111/D4AF37?text=URL+Foto+GPC';
-                      }}
                     />
                   </div>
                 </div>

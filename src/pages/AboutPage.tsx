@@ -2,6 +2,7 @@ import React from 'react';
 import { useData } from '../context/DataContext';
 import { GPCLogo } from '../components/GPCLogo';
 import { ClientLogosGrid } from '../components/ClientLogosGrid';
+import { SafeImage } from '../components/SafeImage';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -86,10 +87,9 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onNavigate }) => {
 
             {/* Right Architectural Graphic Frame */}
             <div className="lg:col-span-5 relative min-h-[300px] lg:min-h-full">
-              <img
+              <SafeImage
                 src="/images/hero_luxury_modern_mansion_1791637147192.jpg"
                 alt="PT Golden Phi Construction Architecture"
-                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-r from-[#0E0E0E] via-transparent to-transparent lg:block hidden" />

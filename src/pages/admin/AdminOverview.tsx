@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useData } from '../../context/DataContext';
 import { OwnerPhotoManagerModal } from '../../components/OwnerPhotoManagerModal';
 import { RealtimeCommentsSection } from '../../components/RealtimeCommentsSection';
+import { SafeImage } from '../../components/SafeImage';
 import {
   FolderKanban,
   CheckCircle2,
@@ -182,10 +183,9 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
               >
                 <div className="space-y-2">
                   <div className="relative aspect-[16/10] rounded-lg overflow-hidden bg-black border border-neutral-800">
-                    <img
+                    <SafeImage
                       src={p.cover_image}
                       alt={p.title}
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                     <div className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded bg-black/80 backdrop-blur-sm text-[10px] text-[#F5D76E] font-bold border border-[#D4AF37]/30">
@@ -291,10 +291,9 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({
               {projects.slice(0, 5).map((p) => (
                 <tr key={p.id} className="hover:bg-[#151515]/70 transition-colors">
                   <td className="px-5 py-3">
-                    <img
+                    <SafeImage
                       src={p.cover_image}
                       alt={p.title}
-                      referrerPolicy="no-referrer"
                       className="w-12 h-9 object-cover rounded border border-neutral-800"
                     />
                   </td>

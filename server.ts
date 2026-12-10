@@ -6,6 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
+import multer from 'multer';
 import {
   isNeonConfigured,
   isNeonConnected,
@@ -20,13 +21,11 @@ import {
   deleteCommentFromNeon,
   likeCommentInNeon,
   saveSyncMetaToNeon,
-  saveUploadedImageToNeon,
   getUploadedImageFromNeon,
   upsertAdminUserInNeon,
   setAdminPasswordHashInNeon,
   deleteAdminUserFromNeon,
   seedInitialAdminUsersInNeon,
-  seedUploadedFilesFromDiskToNeon,
   saveAdminSessionToNeon,
   getAdminSessionFromNeon,
   deleteAdminSessionFromNeon,
@@ -35,15 +34,48 @@ import {
   normalizeImageUrl,
 } from './neonDb.ts';
 import type { NeonAdminUserRow } from './neonDb.ts';
+import {
+  validateCloudinaryConfig,
+  uploadBufferToCloudinary,
+  isBlockedImageUrl,
+  optimizeCloudinaryUrl,
+  extractCloudinaryPublicId,
+  collectProjectImageUrls,
+  collectAllReferencedImageUrls,
+  destroyUnusedRemovedCloudinaryImages,
+} from './cloudinaryService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
 
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+
+const uploadMiddleware = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 10 * 1024 * 1024, // 10 MB max
+    files: 1,
+  },
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_IMAGE_MIME_TYPES.has((file.mimetype || '').toLowerCase())) {
+      cb(null, true);
+    } else {
+      cb(new Error('Format gambar tidak didukung. Gunakan JPG, PNG, WEBP, atau GIF.'));
+    }
+  },
+});
+
 const app = express();
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
 const server = http.createServer(app);
 const wss = IS_VERCEL ? null : new WebSocketServer({ server });
@@ -285,7 +317,6 @@ async function connectAndHydrateNeon(): Promise<void> {
   console.log('[PT GPC] Connected to Neon PostgreSQL database.');
 
   await seedInitialAdminUsersInNeon(adminUsersData, customAuthHashes);
-  await seedUploadedFilesFromDiskToNeon(IS_VERCEL ? path.join(SEED_DATA_DIR, 'uploads') : UPLOADS_DIR);
 
   const neonData = await loadAllFromNeon();
   if (!neonData) return;
@@ -578,15 +609,101 @@ app.use(['/api', '/uploads'], async (_req, _res, next) => {
   next();
 });
 
-// Database health endpoint (never exposes secrets)
+// Database & Cloudinary health endpoint (never exposes secrets)
 app.get('/api/health', (_req, res) => {
+  const cloudinaryStatus = validateCloudinaryConfig();
   res.json({
     ok: true,
     databaseMode: isNeonConnected() ? 'neon' : 'local',
     neonConfigured: isNeonConfigured(),
     neonError: isNeonConnected() ? null : getLastNeonError(),
+    cloudinaryConfigured: cloudinaryStatus.valid,
   });
 });
+
+function payloadHasBlockedImageData(value: unknown, depth = 0): boolean {
+  if (depth > 8 || value === null || value === undefined) return false;
+  if (typeof value === 'string') {
+    return isBlockedImageUrl(value);
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => payloadHasBlockedImageData(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).some((v) =>
+      payloadHasBlockedImageData(v, depth + 1)
+    );
+  }
+  return false;
+}
+
+function sanitizeProjectRecord(p: any) {
+  const normalizedCover = normalizeImageUrl(p.cover_image);
+  const normalizedGallery = Array.isArray(p.gallery_images)
+    ? Array.from(new Set(p.gallery_images.map((img: string) => normalizeImageUrl(img)).filter(Boolean)))
+    : [];
+  const finalGallery =
+    normalizedCover && !normalizedGallery.includes(normalizedCover)
+      ? [normalizedCover, ...normalizedGallery]
+      : normalizedGallery;
+
+  return {
+    ...p,
+    cover_image: normalizedCover || finalGallery[0] || '',
+    gallery_images: finalGallery,
+    ...(p.before_image ? { before_image: normalizeImageUrl(p.before_image) } : {}),
+    ...(p.progress_image ? { progress_image: normalizeImageUrl(p.progress_image) } : {}),
+    ...(p.after_image ? { after_image: normalizeImageUrl(p.after_image) } : {}),
+  };
+}
+
+function pruneMediaLinkedToRemovedProjectImages(
+  removedUrls: string[],
+  affectedProjectIds: Set<string>
+): boolean {
+  if (removedUrls.length === 0 && affectedProjectIds.size === 0) return false;
+  const removedPublicIds = new Set(
+    removedUrls.map((u) => extractCloudinaryPublicId(u)).filter((v): v is string => Boolean(v))
+  );
+  const removedNormUrls = new Set(removedUrls.map((u) => optimizeCloudinaryUrl(u)).filter(Boolean));
+  const stillUsedInProjects = new Set(
+    collectProjectImageUrls(projects).map((u) => optimizeCloudinaryUrl(u)).filter(Boolean)
+  );
+  const stillUsedProjectPublicIds = new Set(
+    collectProjectImageUrls(projects)
+      .map((u) => extractCloudinaryPublicId(u))
+      .filter((v): v is string => Boolean(v))
+  );
+
+  const prevLen = mediaData.length;
+  mediaData = mediaData.filter((m: any) => {
+    if (!m?.project_id || !affectedProjectIds.has(String(m.project_id))) {
+      return true;
+    }
+    const norm = optimizeCloudinaryUrl(m.url);
+    const pid = extractCloudinaryPublicId(m.url);
+    const matchesRemoved =
+      (norm && removedNormUrls.has(norm)) || (pid && removedPublicIds.has(pid));
+    if (!matchesRemoved) return true;
+    const stillUsed =
+      (norm && stillUsedInProjects.has(norm)) || (pid && stillUsedProjectPublicIds.has(pid));
+    return stillUsed;
+  });
+  return mediaData.length !== prevLen;
+}
+
+function scheduleUnusedCloudinaryCleanup(candidateOldUrls: string[]): void {
+  if (candidateOldUrls.length === 0) return;
+  const currentReferenced = collectAllReferencedImageUrls({
+    projects,
+    media: mediaData,
+    services: servicesData,
+    reports: reportsData,
+  });
+  void destroyUnusedRemovedCloudinaryImages(candidateOldUrls, currentReferenced).catch((err) => {
+    console.warn('[Cloudinary] Cleanup warning:', err?.message || err);
+  });
+}
 
 // Real-Time REST Projects API
 app.get('/api/projects', async (_req, res) => {
@@ -599,25 +716,33 @@ app.post('/api/projects', async (req, res) => {
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
+  if (payloadHasBlockedImageData(req.body)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Data gambar Base64 tidak diperbolehkan. Silakan unggah gambar melalui Cloudinary.',
+    });
+  }
   await refreshFromNeon(true);
   const newProject = req.body;
   if (!newProject || !newProject.title) {
     return res.status(400).json({ error: 'Nama proyek wajib diisi' });
   }
-  const projectItem = {
+  const previousUrls = collectProjectImageUrls(projects);
+  const projectItem = sanitizeProjectRecord({
     ...newProject,
     id: newProject.id || `gpc-prj-${Date.now()}`,
     created_at: newProject.created_at || new Date().toISOString(),
     updated_at: new Date().toISOString(),
-  };
+  });
   const idx = projects.findIndex((p) => p.id === projectItem.id);
   if (idx >= 0) {
-    projects[idx] = { ...projects[idx], ...projectItem };
+    projects[idx] = sanitizeProjectRecord({ ...projects[idx], ...projectItem });
   } else {
     projects.unshift(projectItem);
   }
   await saveProjects();
   await markAdminSynced();
+  scheduleUnusedCloudinaryCleanup(previousUrls);
   broadcastToTarget('all', {
     type: 'projects:updated',
     projects,
@@ -630,30 +755,47 @@ app.put('/api/projects/:id', async (req, res) => {
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
+  if (payloadHasBlockedImageData(req.body)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Data gambar Base64 tidak diperbolehkan. Silakan unggah gambar melalui Cloudinary.',
+    });
+  }
   await refreshFromNeon(true);
   const { id } = req.params;
   const updates = req.body;
   const idx = projects.findIndex((p) => p.id === id);
+  const previousUrls = idx >= 0 ? collectProjectImageUrls([projects[idx]]) : [];
+
   if (idx === -1) {
-    const newPrj = {
+    const newPrj = sanitizeProjectRecord({
       ...updates,
       id,
       created_at: updates.created_at || new Date().toISOString(),
       updated_at: new Date().toISOString(),
-    };
+    });
     projects.unshift(newPrj);
     await saveProjects();
     await markAdminSynced();
     broadcastToTarget('all', { type: 'projects:updated', projects });
     return res.json({ success: true, project: newPrj });
   }
-  projects[idx] = {
+
+  projects[idx] = sanitizeProjectRecord({
     ...projects[idx],
     ...updates,
     updated_at: new Date().toISOString(),
-  };
+  });
   await saveProjects();
+
+  const mediaChanged = pruneMediaLinkedToRemovedProjectImages(previousUrls, new Set([id]));
+  if (mediaChanged) {
+    await saveMedia();
+    broadcastToTarget('all', { type: 'media:updated', media: mediaData });
+  }
+
   await markAdminSynced();
+  scheduleUnusedCloudinaryCleanup(previousUrls);
   broadcastToTarget('all', {
     type: 'projects:updated',
     projects,
@@ -668,9 +810,20 @@ app.delete('/api/projects/:id', async (req, res) => {
   }
   await refreshFromNeon(true);
   const { id } = req.params;
+  const targetProject = projects.find((p) => p.id === id);
+  const removedUrls = targetProject ? collectProjectImageUrls([targetProject]) : [];
+
   projects = projects.filter((p) => p.id !== id);
   await saveProjects();
+
+  const mediaChanged = pruneMediaLinkedToRemovedProjectImages(removedUrls, new Set([id]));
+  if (mediaChanged) {
+    await saveMedia();
+    broadcastToTarget('all', { type: 'media:updated', media: mediaData });
+  }
+
   await markAdminSynced();
+  scheduleUnusedCloudinaryCleanup(removedUrls);
   broadcastToTarget('all', {
     type: 'projects:updated',
     projects,
@@ -683,67 +836,124 @@ app.post('/api/projects/sync', async (req, res) => {
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
-  const { projects: incomingProjects } = req.body;
-  if (Array.isArray(incomingProjects)) {
-    projects = incomingProjects.map((p: any) => ({
-      ...p,
-      cover_image: normalizeImageUrl(p.cover_image),
-      gallery_images: Array.isArray(p.gallery_images)
-        ? p.gallery_images.map((img: string) => normalizeImageUrl(img)).filter(Boolean)
-        : [],
-      ...(p.before_image ? { before_image: normalizeImageUrl(p.before_image) } : {}),
-      ...(p.progress_image ? { progress_image: normalizeImageUrl(p.progress_image) } : {}),
-      ...(p.after_image ? { after_image: normalizeImageUrl(p.after_image) } : {}),
-    }));
-    await saveProjects();
-    await markAdminSynced();
-    broadcastToTarget('all', {
-      type: 'projects:updated',
-      projects,
-    });
-    return res.json({ success: true, count: projects.length });
+  const { projects: incomingProjects } = req.body || {};
+  if (!Array.isArray(incomingProjects)) {
+    return res.status(400).json({ error: 'Array projects diperlukan' });
   }
-  res.status(400).json({ error: 'Array projects diperlukan' });
+  if (payloadHasBlockedImageData(incomingProjects)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Data gambar Base64 tidak diperbolehkan disimpan ke Neon PostgreSQL. Gunakan upload Cloudinary.',
+    });
+  }
+
+  await refreshFromNeon(true);
+  const previousProjects = [...projects];
+  const previousUrls = collectProjectImageUrls(previousProjects);
+  const nextSanitized = incomingProjects.map((p: any) => sanitizeProjectRecord(p));
+  const nextIds = new Set(nextSanitized.map((p: any) => String(p.id)));
+  const affectedIds = new Set<string>();
+  for (const prev of previousProjects) {
+    if (!nextIds.has(String(prev.id))) {
+      affectedIds.add(String(prev.id));
+    } else {
+      const nextMatch = nextSanitized.find((np: any) => np.id === prev.id);
+      if (nextMatch) {
+        const prevUrlsSet = new Set(collectProjectImageUrls([prev]));
+        const nextUrlsSet = new Set(collectProjectImageUrls([nextMatch]));
+        for (const u of prevUrlsSet) {
+          if (!nextUrlsSet.has(u)) {
+            affectedIds.add(String(prev.id));
+          }
+        }
+      }
+    }
+  }
+
+  projects = nextSanitized;
+  await saveProjects();
+
+  const currentProjectUrls = new Set(collectProjectImageUrls(projects));
+  const removedUrls = previousUrls.filter((u) => !currentProjectUrls.has(u));
+  const mediaChanged = pruneMediaLinkedToRemovedProjectImages(removedUrls, affectedIds);
+  if (mediaChanged) {
+    await saveMedia();
+    broadcastToTarget('all', { type: 'media:updated', media: mediaData });
+  }
+
+  await markAdminSynced();
+  scheduleUnusedCloudinaryCleanup(removedUrls);
+  broadcastToTarget('all', {
+    type: 'projects:updated',
+    projects,
+  });
+  return res.json({ success: true, count: projects.length });
 });
 
-// Compressed Base64 upload validator (images are stored directly as compressed Base64 inside Neon DB tables)
-app.post('/api/upload-image', async (req, res) => {
+// Server-side signed Cloudinary image upload (streams multipart image buffer to Cloudinary; never stores Base64/binary in Neon DB)
+const handleCloudinaryUpload = async (req: express.Request, res: express.Response) => {
   const session = await getValidSession(req);
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
-  try {
-    const base64 = typeof req.body?.base64 === 'string' ? req.body.base64.trim() : '';
-    const match = base64.match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i);
-    if (!match) {
-      return res.status(400).json({ success: false, error: 'Format gambar tidak valid.' });
-    }
 
-    const rawExt = match[1].toLowerCase();
-    const mimeType =
-      rawExt === 'png'
-        ? 'image/png'
-        : rawExt === 'webp'
-        ? 'image/webp'
-        : rawExt === 'gif'
-        ? 'image/gif'
-        : 'image/jpeg';
-    const cleanBase64Body = match[2].replace(/\s+/g, '');
-    const buffer = Buffer.from(cleanBase64Body, 'base64');
-
-    if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
-      return res.status(400).json({ success: false, error: 'Ukuran gambar maksimal 5MB.' });
-    }
-
-    const compressedDataUrl = `data:${mimeType};base64,${cleanBase64Body}`;
-    return res.json({ success: true, url: compressedDataUrl });
-  } catch (err) {
-    console.error('Error processing image upload:', err);
-    return res.status(500).json({ success: false, error: 'Gagal memproses gambar di server.' });
+  const configValidation = validateCloudinaryConfig();
+  if (!configValidation.valid) {
+    return res.status(503).json({
+      success: false,
+      error: configValidation.message,
+      missingEnv: configValidation.missing,
+    });
   }
-});
 
-// Serve legacy /uploads/:filename images stored in Neon PostgreSQL so older uploaded photos stay intact
+  uploadMiddleware.single('file')(req, res, async (multerErr: any) => {
+    if (multerErr) {
+      const status = multerErr?.code === 'LIMIT_FILE_SIZE' ? 400 : 400;
+      const msg =
+        multerErr?.code === 'LIMIT_FILE_SIZE'
+          ? 'Ukuran file gambar maksimal 10MB.'
+          : multerErr?.message || 'File gambar tidak valid.';
+      return res.status(status).json({ success: false, error: msg });
+    }
+
+    if (typeof req.body?.base64 === 'string') {
+      return res.status(400).json({
+        success: false,
+        error: 'Unggah data Base64 dinonaktifkan. Kirim file gambar melalui FormData (field "file") ke Cloudinary.',
+      });
+    }
+
+    if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'File gambar wajib disertakan (field "file").',
+      });
+    }
+
+    try {
+      const uploaded = await uploadBufferToCloudinary(req.file.buffer, req.file.originalname);
+      return res.json({
+        success: true,
+        url: uploaded.secure_url,
+        secure_url: uploaded.secure_url,
+        public_id: uploaded.public_id,
+        bytes: uploaded.bytes,
+      });
+    } catch (err: any) {
+      console.error('[Cloudinary] Upload failed:', err?.message || err);
+      const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+      return res.status(status).json({
+        success: false,
+        error: err?.message || 'Gagal mengunggah gambar ke Cloudinary.',
+      });
+    }
+  });
+};
+
+app.post('/api/upload-image', handleCloudinaryUpload);
+app.post('/api/cloudinary/upload', handleCloudinaryUpload);
+
+// Serve legacy /uploads/:filename images if any older path exists
 app.get('/uploads/:filename', async (req, res) => {
   const rawName = path.basename(req.params.filename || '');
   if (!/^[A-Za-z0-9._-]+$/.test(rawName)) {
@@ -777,6 +987,7 @@ app.get('/api/all-data', async (_req, res) => {
     databaseMode: isNeonConnected() ? 'neon' : 'local',
     neonConfigured: isNeonConfigured(),
     neonError: isNeonConnected() ? null : getLastNeonError(),
+    cloudinaryConfigured: validateCloudinaryConfig().valid,
     hasAdminSync: syncMeta.hasAdminSync,
     projects,
     profile: companyProfile,
@@ -797,6 +1008,12 @@ app.post('/api/company-profile', async (req, res) => {
   const session = await getValidSession(req);
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
+  }
+  if (payloadHasBlockedImageData(req.body)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Data gambar Base64 tidak diperbolehkan disimpan ke database.',
+    });
   }
   await refreshFromNeon(true);
   companyProfile = { ...(companyProfile || {}), ...req.body };
@@ -819,16 +1036,25 @@ app.post('/api/services', async (req, res) => {
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
-  if (Array.isArray(req.body.services)) {
-    servicesData = req.body.services.map((s: any) => ({
-      ...s,
-      image_url: normalizeImageUrl(s.image_url),
-    }));
-    await saveServices();
-    broadcastToTarget('all', { type: 'services:updated', services: servicesData });
-    return res.json({ success: true, count: servicesData.length });
+  if (!Array.isArray(req.body?.services)) {
+    return res.status(400).json({ error: 'Array services diperlukan' });
   }
-  res.status(400).json({ error: 'Array services diperlukan' });
+  if (payloadHasBlockedImageData(req.body.services)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Data gambar Base64 tidak diperbolehkan. Gunakan URL gambar Cloudinary.',
+    });
+  }
+  await refreshFromNeon(true);
+  const previousServiceUrls = servicesData.map((s: any) => s?.image_url).filter(Boolean);
+  servicesData = req.body.services.map((s: any) => ({
+    ...s,
+    image_url: normalizeImageUrl(s.image_url),
+  }));
+  await saveServices();
+  scheduleUnusedCloudinaryCleanup(previousServiceUrls);
+  broadcastToTarget('all', { type: 'services:updated', services: servicesData });
+  return res.json({ success: true, count: servicesData.length });
 });
 
 // Reports API
@@ -842,18 +1068,27 @@ app.post('/api/reports', async (req, res) => {
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
-  if (Array.isArray(req.body.reports)) {
-    reportsData = req.body.reports.map((r: any) => ({
-      ...r,
-      images: Array.isArray(r.images)
-        ? r.images.map((img: string) => normalizeImageUrl(img)).filter(Boolean)
-        : [],
-    }));
-    await saveReports();
-    broadcastToTarget('all', { type: 'reports:updated', reports: reportsData });
-    return res.json({ success: true, count: reportsData.length });
+  if (!Array.isArray(req.body?.reports)) {
+    return res.status(400).json({ error: 'Array reports diperlukan' });
   }
-  res.status(400).json({ error: 'Array reports diperlukan' });
+  if (payloadHasBlockedImageData(req.body.reports)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Data gambar Base64 tidak diperbolehkan. Gunakan URL gambar Cloudinary.',
+    });
+  }
+  await refreshFromNeon(true);
+  const previousReportUrls = reportsData.flatMap((r: any) => (Array.isArray(r?.images) ? r.images : []));
+  reportsData = req.body.reports.map((r: any) => ({
+    ...r,
+    images: Array.isArray(r.images)
+      ? r.images.map((img: string) => normalizeImageUrl(img)).filter(Boolean)
+      : [],
+  }));
+  await saveReports();
+  scheduleUnusedCloudinaryCleanup(previousReportUrls);
+  broadcastToTarget('all', { type: 'reports:updated', reports: reportsData });
+  return res.json({ success: true, count: reportsData.length });
 });
 
 // Media API
@@ -867,16 +1102,27 @@ app.post('/api/media', async (req, res) => {
   if (!session) {
     return res.status(401).json({ success: false, error: 'Sesi otorisasi admin tidak valid.' });
   }
-  if (Array.isArray(req.body.media)) {
-    mediaData = req.body.media.map((m: any) => ({
+  if (!Array.isArray(req.body?.media)) {
+    return res.status(400).json({ error: 'Array media diperlukan' });
+  }
+  if (payloadHasBlockedImageData(req.body.media)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Data gambar Base64 tidak diperbolehkan disimpan ke Neon PostgreSQL. Gunakan upload Cloudinary.',
+    });
+  }
+  await refreshFromNeon(true);
+  const previousMediaUrls = mediaData.map((m: any) => m?.url).filter(Boolean);
+  mediaData = req.body.media
+    .map((m: any) => ({
       ...m,
       url: normalizeImageUrl(m.url),
-    }));
-    await saveMedia();
-    broadcastToTarget('all', { type: 'media:updated', media: mediaData });
-    return res.json({ success: true, count: mediaData.length });
-  }
-  res.status(400).json({ error: 'Array media diperlukan' });
+    }))
+    .filter((m: any) => Boolean(m.url));
+  await saveMedia();
+  scheduleUnusedCloudinaryCleanup(previousMediaUrls);
+  broadcastToTarget('all', { type: 'media:updated', media: mediaData });
+  return res.json({ success: true, count: mediaData.length });
 });
 
 // Admin Users API (never exposes password hashes)

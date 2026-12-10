@@ -4,6 +4,7 @@ import { GPCLogo } from '../components/GPCLogo';
 import { RealtimeCommentsSection } from '../components/RealtimeCommentsSection';
 import { ClientLogosGrid } from '../components/ClientLogosGrid';
 import { ProjectCardImageSlider } from '../components/ProjectCardImageSlider';
+import { SafeImage } from '../components/SafeImage';
 import {
   ArrowRight,
   ShieldCheck,
@@ -36,10 +37,9 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
       <section className="relative min-h-[92vh] flex items-center justify-center overflow-hidden border-b border-[#D4AF37]/25">
         {/* Background Image with Dark Contrast Scrim */}
         <div className="absolute inset-0 z-0">
-          <img
+          <SafeImage
             src="/images/hero_luxury_modern_mansion_1791637147192.jpg"
             alt="Proyek Arsitektur Mewah PT Golden Phi Construction"
-            referrerPolicy="no-referrer"
             className="w-full h-full object-cover object-center transform scale-105 transition-transform duration-1000"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#080808] via-[#080808]/85 to-black/50" />

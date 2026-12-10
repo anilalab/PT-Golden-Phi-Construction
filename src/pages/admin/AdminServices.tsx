@@ -1,10 +1,17 @@
 import React, { useState } from 'react';
 import { useData } from '../../context/DataContext';
 import { ServiceItem, PublicationStatus } from '../../types/database';
-import { Plus, Edit2, Trash2, Wrench, X, CheckCircle2 } from 'lucide-react';
+import { SafeImage } from '../../components/SafeImage';
+import {
+  uploadCompressedImage,
+  validateImageUrlInput,
+  isBlockedImageDataUrl,
+  optimizeCloudinaryUrl,
+} from '../../utils/imageUploadService';
+import { Plus, Edit2, Trash2, Upload, X } from 'lucide-react';
 
 export const AdminServices: React.FC = () => {
-  const { services, addService, updateService, deleteService } = useData();
+  const { services, addService, updateService, deleteService, notify } = useData();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -17,6 +24,7 @@ export const AdminServices: React.FC = () => {
   const [iconName, setIconName] = useState('Building2');
   const [imageUrl, setImageUrl] = useState('/images/hero_luxury_modern_mansion_1791637147192.jpg');
   const [publishedStatus, setPublishedStatus] = useState<PublicationStatus>('Published');
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   const handleOpenNew = () => {
     setEditingId(null);
@@ -44,9 +52,37 @@ export const AdminServices: React.FC = () => {
     setIsModalOpen(true);
   };
 
+  const handleServiceImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingImage(true);
+    try {
+      const { url } = await uploadCompressedImage(file, {
+        maxWidth: 1600,
+        maxHeight: 1200,
+        quality: 0.84,
+      });
+      if (url) {
+        setImageUrl(url);
+        notify('Foto layanan berhasil diunggah ke Cloudinary!', 'success');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Gagal mengunggah gambar layanan ke Cloudinary.', 'error');
+    } finally {
+      setUploadingImage(false);
+      e.target.value = '';
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+
+    const validation = validateImageUrlInput(imageUrl);
+    if (!validation.valid) {
+      notify(validation.error || 'URL gambar layanan tidak valid.', 'error');
+      return;
+    }
 
     const cleanFeatures = features.filter((f) => f.trim().length > 0);
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -60,7 +96,7 @@ export const AdminServices: React.FC = () => {
         full_desc: fullDesc,
         features: cleanFeatures,
         icon_name: iconName,
-        image_url: imageUrl,
+        image_url: validation.normalized,
         published_status: publishedStatus,
       });
     } else {
@@ -72,7 +108,7 @@ export const AdminServices: React.FC = () => {
         full_desc: fullDesc,
         features: cleanFeatures,
         icon_name: iconName,
-        image_url: imageUrl,
+        image_url: validation.normalized,
         published_status: publishedStatus,
         order_num: services.length + 1,
       });
@@ -120,10 +156,9 @@ export const AdminServices: React.FC = () => {
               {services.map((s) => (
                 <tr key={s.id} className="hover:bg-[#151515] transition-colors">
                   <td className="px-5 py-3.5">
-                    <img
+                    <SafeImage
                       src={s.image_url}
                       alt={s.title}
-                      referrerPolicy="no-referrer"
                       className="w-12 h-9 object-cover rounded border border-neutral-800"
                     />
                   </td>
@@ -259,6 +294,46 @@ export const AdminServices: React.FC = () => {
                 />
               </div>
 
+              <div>
+                <label className="block text-neutral-300 font-medium mb-1">
+                  Foto Layanan (Unggah ke Cloudinary atau Tempel URL)
+                </label>
+                <div className="flex items-center gap-3">
+                  <SafeImage
+                    src={imageUrl}
+                    alt="Pratinjau Layanan"
+                    className="w-16 h-12 object-cover rounded border border-neutral-700 shrink-0"
+                  />
+                  <div className="flex-1 space-y-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1F1F1F] hover:bg-[#2A2A2A] border border-[#D4AF37]/40 text-[#F5D76E] rounded cursor-pointer text-[11px] font-semibold">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{uploadingImage ? 'Mengunggah...' : 'Unggah File ke Cloudinary'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingImage}
+                        onChange={handleServiceImageUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    <input
+                      type="text"
+                      value={imageUrl}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (isBlockedImageDataUrl(val)) {
+                          notify('Data Base64 tidak diperbolehkan. Gunakan URL Cloudinary.', 'error');
+                          return;
+                        }
+                        setImageUrl(val.trim() ? optimizeCloudinaryUrl(val) || val : '');
+                      }}
+                      placeholder="https://res.cloudinary.com/..."
+                      className="w-full px-3 py-1.5 bg-[#181818] border border-neutral-800 rounded text-neutral-100 text-[11px] focus:outline-none focus:border-[#D4AF37]"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
@@ -269,9 +344,10 @@ export const AdminServices: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded text-xs font-bold uppercase tracking-wider text-black bg-gradient-to-r from-[#F5D76E] via-[#D4AF37] to-[#AA821A] hover:brightness-110"
+                  disabled={uploadingImage}
+                  className="px-5 py-2 rounded text-xs font-bold uppercase tracking-wider text-black bg-gradient-to-r from-[#F5D76E] via-[#D4AF37] to-[#AA821A] hover:brightness-110 disabled:opacity-50"
                 >
-                  Simpan Layanan
+                  {uploadingImage ? 'Mengunggah...' : 'Simpan Layanan'}
                 </button>
               </div>
             </form>

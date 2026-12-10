@@ -18,6 +18,8 @@ import {
 import {
   offloadProjectImagesToServer,
   normalizeStaticImagePath,
+  optimizeCloudinaryUrl,
+  isBlockedImageDataUrl,
 } from '../utils/imageUploadService';
 import {
   setInMemoryAuthToken,
@@ -268,11 +270,19 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               };
               setCompanyProfile((prev) => ({ ...prev, ...normalizedProfile }));
             } else if (msg.type === 'services:updated' && Array.isArray(msg.services)) {
-              servicesRef.current = msg.services;
-              setServices(msg.services);
+              const cleanServices = msg.services.map((s: ServiceItem) => ({
+                ...s,
+                image_url: optimizeCloudinaryUrl(s.image_url),
+              }));
+              servicesRef.current = cleanServices;
+              setServices(cleanServices);
             } else if (msg.type === 'reports:updated' && Array.isArray(msg.reports)) {
-              reportsRef.current = msg.reports;
-              setReports(msg.reports);
+              const cleanReports = msg.reports.map((r: Report) => ({
+                ...r,
+                images: (r.images || []).map((img) => optimizeCloudinaryUrl(img)).filter(Boolean),
+              }));
+              reportsRef.current = cleanReports;
+              setReports(cleanReports);
             } else if (msg.type === 'adminUsers:updated' && Array.isArray(msg.adminUsers)) {
               setAdminUsers(sanitizeAdminUsers(msg.adminUsers));
             }
@@ -491,7 +501,15 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const addProjectImage = async (projectId: string, imageUrl: string): Promise<boolean> => {
+    if (isBlockedImageDataUrl(imageUrl)) {
+      notify('Data Base64 tidak diperbolehkan. Silakan unggah foto ke Cloudinary.', 'error');
+      return false;
+    }
     const safeUrl = normalizeStaticImagePath(imageUrl);
+    if (!safeUrl) {
+      notify('URL foto tidak valid.', 'error');
+      return false;
+    }
 
     const nextProjects = projectsRef.current.map((p) => {
       if (p.id === projectId) {
@@ -518,7 +536,15 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const setProjectCoverImage = async (projectId: string, imageUrl: string): Promise<boolean> => {
+    if (isBlockedImageDataUrl(imageUrl)) {
+      notify('Data Base64 tidak diperbolehkan. Silakan unggah foto ke Cloudinary.', 'error');
+      return false;
+    }
     const safeUrl = normalizeStaticImagePath(imageUrl);
+    if (!safeUrl) {
+      notify('URL foto sampul tidak valid.', 'error');
+      return false;
+    }
 
     const nextProjects = projectsRef.current.map((p) => {
       if (p.id === projectId) {
@@ -641,8 +667,16 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const addMediaImage = async (
     data: Omit<MediaImage, 'id' | 'uploaded_at'>
   ): Promise<string> => {
+    if (isBlockedImageDataUrl(data.url)) {
+      notify('Data Base64 tidak diperbolehkan disimpan ke Neon DB. Unggah melalui Cloudinary.', 'error');
+      return '';
+    }
     const newId = 'img-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6);
     const safeUrl = normalizeStaticImagePath(data.url);
+    if (!safeUrl) {
+      notify('URL gambar tidak valid.', 'error');
+      return '';
+    }
     const newMedia: MediaImage = {
       ...data,
       url: safeUrl,

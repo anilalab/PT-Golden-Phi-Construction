@@ -1,5 +1,6 @@
 import React from 'react';
 import { useData } from '../context/DataContext';
+import { SafeImage } from '../components/SafeImage';
 import {
   Building2,
   Hammer,
@@ -66,10 +67,9 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({ onNavigate }) => {
               >
                 {/* Media Image Column */}
                 <div className={`relative aspect-[4/3] rounded-xl overflow-hidden border border-neutral-800 bg-neutral-900 ${isReversed ? 'lg:order-2' : ''}`}>
-                  <img
+                  <SafeImage
                     src={service.image_url}
                     alt={service.title}
-                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />

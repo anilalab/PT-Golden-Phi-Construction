@@ -1,12 +1,11 @@
 import { compressImageFile, CompressOptions } from './imageCompressor';
 import { Project } from '../types/database';
+import { getInMemoryAuthToken } from './authSession';
 
-export const CLOUDINARY_CLOUD_NAME = 'iadb1jj8';
-export const CLOUDINARY_UPLOAD_PRESET = 'gpc_upload';
-export const CLOUDINARY_UPLOAD_ENDPOINT =
-  'https://api.cloudinary.com/v1_1/iadb1jj8/image/upload';
+export const CLOUDINARY_OPTIMIZE_TRANSFORM = 'f_auto,q_auto,w_1600,c_limit';
+export const DEFAULT_FALLBACK_IMAGE = '/images/hero_luxury_modern_mansion_1791637147192.jpg';
 
-const MAX_DIRECT_CLOUDINARY_BYTES = 9.5 * 1024 * 1024;
+const MAX_DIRECT_SERVER_UPLOAD_BYTES = 3.5 * 1024 * 1024;
 
 function dataUrlToBlob(dataUrl: string): Blob {
   const [header, base64Body] = dataUrl.split(',');
@@ -20,45 +19,136 @@ function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([bytes], { type: mimeType });
 }
 
+export function isBlockedImageDataUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim().toLowerCase();
+  return (
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('javascript:') ||
+    trimmed.startsWith('vbscript:') ||
+    trimmed.startsWith('blob:')
+  );
+}
+
 /**
- * Normalize static asset paths from legacy /src/assets/images/... to /images/... (public folder).
- * Hybrid image URLs (legacy data:image/... Base64, https://... Cloudinary URLs, /uploads/...)
- * are preserved untouched for seamless Neon PostgreSQL compatibility.
+ * Applies Cloudinary auto optimization (f_auto,q_auto,w_1600,c_limit) cleanly and idempotently,
+ * normalizes legacy /src/assets/images/ paths to /images/, and blocks Base64/unsafe schemes.
  */
-export function normalizeStaticImagePath(url?: string): string {
-  if (!url) return '';
-  if (url.startsWith('/src/assets/images/')) {
-    return url.replace('/src/assets/images/', '/images/');
+export function optimizeCloudinaryUrl(url?: string | null): string {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed || isBlockedImageDataUrl(trimmed)) return '';
+
+  if (trimmed.startsWith('/src/assets/images/')) {
+    return trimmed.replace('/src/assets/images/', '/images/');
   }
-  return url;
+
+  try {
+    if (/^https?:\/\/res\.cloudinary\.com\//i.test(trimmed)) {
+      const parsed = new URL(trimmed.replace(/^http:\/\//i, 'https://'));
+      const uploadMarker = '/image/upload/';
+      const idx = parsed.pathname.indexOf(uploadMarker);
+      if (idx !== -1) {
+        const prefix = parsed.pathname.slice(0, idx + uploadMarker.length);
+        const afterUpload = parsed.pathname.slice(idx + uploadMarker.length).replace(/^\/+/, '');
+        if (!afterUpload) return parsed.toString();
+
+        const segments = afterUpload.split('/').filter(Boolean);
+        if (segments[0] === CLOUDINARY_OPTIMIZE_TRANSFORM) {
+          parsed.pathname = `${prefix}${segments.join('/')}`;
+          return parsed.toString();
+        }
+
+        const firstSeg = segments[0] || '';
+        const looksLikeTransform =
+          !firstSeg.match(/^v\d+$/) &&
+          (firstSeg.includes(',') || /^(f_|q_|w_|h_|c_|g_|dpr_|ar_|e_|fl_)/.test(firstSeg));
+
+        if (
+          looksLikeTransform &&
+          firstSeg.includes('f_auto') &&
+          firstSeg.includes('q_auto') &&
+          firstSeg.includes('w_1600') &&
+          firstSeg.includes('c_limit')
+        ) {
+          return parsed.toString();
+        }
+
+        parsed.pathname = `${prefix}${CLOUDINARY_OPTIMIZE_TRANSFORM}/${segments.join('/')}`;
+        return parsed.toString();
+      }
+      return parsed.toString();
+    }
+  } catch {
+    return trimmed;
+  }
+
+  return trimmed;
 }
 
-export async function uploadBase64ToServer(
-  base64: string,
-  _filename?: string
-): Promise<string> {
-  return normalizeStaticImagePath(base64);
+export function normalizeStaticImagePath(url?: string): string {
+  return optimizeCloudinaryUrl(url);
+}
+
+export function validateImageUrlInput(rawUrl?: string): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) {
+    return { valid: false, normalized: '', error: 'URL gambar wajib diisi.' };
+  }
+  if (isBlockedImageDataUrl(trimmed)) {
+    return {
+      valid: false,
+      normalized: '',
+      error:
+        'Data gambar Base64 tidak diperbolehkan. Silakan unggah file ke Cloudinary atau tempel URL HTTPS Cloudinary.',
+    };
+  }
+  if (
+    !trimmed.startsWith('https://') &&
+    !trimmed.startsWith('http://') &&
+    !trimmed.startsWith('/images/') &&
+    !trimmed.startsWith('/src/assets/images/')
+  ) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'URL gambar harus diawali https:// (mis. https://res.cloudinary.com/...) atau path /images/...',
+    };
+  }
+  return {
+    valid: true,
+    normalized: optimizeCloudinaryUrl(trimmed),
+  };
 }
 
 /**
- * Unsigned upload directly to Cloudinary using FormData (file + upload_preset: "gpc_upload").
- * Returns the HTTPS secure_url to be stored permanently in Neon PostgreSQL.
+ * Server-side signed upload to Cloudinary via /api/upload-image (FormData multipart).
+ * Compresses images > 3.5 MB client-side first so smartphone photos fit smoothly inside serverless limits.
+ * Returns permanent HTTPS Cloudinary secure_url with f_auto,q_auto,w_1600,c_limit optimization.
  */
 export async function uploadFileToCloudinary(
   file: File,
   options: CompressOptions = {}
-): Promise<{ url: string; originalSizeKb: number; compressedSizeKb: number }> {
+): Promise<{ url: string; publicId?: string; originalSizeKb: number; compressedSizeKb: number }> {
+  const token = getInMemoryAuthToken();
+  if (!token) {
+    throw new Error('Sesi otorisasi admin tidak ditemukan. Silakan masuk ulang sebelum mengunggah foto.');
+  }
+
   const originalSizeKb = Math.max(1, Math.round(file.size / 1024));
   let fileToUpload: File | Blob = file;
   let uploadFilename = file.name || `gpc-upload-${Date.now()}.jpg`;
 
-  // Compress oversized files (>9.5 MB) so they always fit within Cloudinary's 10 MB unsigned limit
-  if (file.size > MAX_DIRECT_CLOUDINARY_BYTES) {
+  if (file.size > MAX_DIRECT_SERVER_UPLOAD_BYTES) {
     const compressed = await compressImageFile(file, {
-      maxWidth: options.maxWidth || 1920,
-      maxHeight: options.maxHeight || 1440,
-      quality: options.quality || 0.85,
-      maxTargetKb: 4000,
+      maxWidth: options.maxWidth || 1600,
+      maxHeight: options.maxHeight || 1200,
+      quality: options.quality || 0.84,
+      maxTargetKb: 2500,
     });
     const blob = dataUrlToBlob(compressed.base64);
     const cleanBaseName = uploadFilename.replace(/\.[^/.]+$/, '') || 'gpc-photo';
@@ -70,22 +160,28 @@ export async function uploadFileToCloudinary(
 
   const formData = new FormData();
   formData.append('file', fileToUpload, uploadFilename);
-  formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
 
-  const response = await fetch(CLOUDINARY_UPLOAD_ENDPOINT, {
+  const response = await fetch('/api/upload-image', {
     method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
     body: formData,
   });
 
   const result = await response.json().catch(() => null);
-  const secureUrl =
-    typeof result?.secure_url === 'string' && result.secure_url.startsWith('https://')
+  const rawUrl =
+    typeof result?.secure_url === 'string'
       ? result.secure_url
+      : typeof result?.url === 'string'
+      ? result.url
       : '';
+  const secureUrl =
+    rawUrl.startsWith('https://') ? optimizeCloudinaryUrl(rawUrl) : '';
 
   if (!response.ok || !secureUrl) {
     const errMsg =
-      result?.error?.message ||
+      result?.error ||
       `Gagal mengunggah gambar "${file.name}" ke Cloudinary (HTTP ${response.status}).`;
     throw new Error(errMsg);
   }
@@ -97,6 +193,7 @@ export async function uploadFileToCloudinary(
 
   return {
     url: secureUrl,
+    publicId: typeof result?.public_id === 'string' ? result.public_id : undefined,
     originalSizeKb,
     compressedSizeKb: uploadedSizeKb,
   };
@@ -105,17 +202,18 @@ export async function uploadFileToCloudinary(
 export async function uploadCompressedImage(
   file: File,
   options: CompressOptions = {}
-): Promise<{ url: string; originalSizeKb: number; compressedSizeKb: number }> {
+): Promise<{ url: string; publicId?: string; originalSizeKb: number; compressedSizeKb: number }> {
   return uploadFileToCloudinary(file, options);
 }
 
 export async function offloadProjectImagesToServer(project: Project): Promise<Project> {
   const normalizeOptional = (val?: string): string | undefined => {
     if (!val) return val;
-    return normalizeStaticImagePath(val);
+    const norm = optimizeCloudinaryUrl(val);
+    return norm || undefined;
   };
 
-  const cover_image = normalizeStaticImagePath(project.cover_image);
+  const cover_image = optimizeCloudinaryUrl(project.cover_image);
   const before_image = normalizeOptional(project.before_image);
   const progress_image = normalizeOptional(project.progress_image);
   const after_image = normalizeOptional(project.after_image);
@@ -123,7 +221,7 @@ export async function offloadProjectImagesToServer(project: Project): Promise<Pr
   const gallery_images = Array.from(
     new Set(
       (project.gallery_images || [])
-        .map((img) => normalizeStaticImagePath(img))
+        .map((img) => optimizeCloudinaryUrl(img))
         .filter(Boolean)
     )
   );

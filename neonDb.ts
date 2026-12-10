@@ -1,6 +1,9 @@
 import { Pool } from 'pg';
-import fs from 'fs';
-import path from 'path';
+import type { PoolClient } from 'pg';
+import {
+  optimizeCloudinaryUrl,
+  isBlockedImageUrl,
+} from './cloudinaryService.ts';
 
 export interface NeonSyncMeta {
   hasAdminSync: boolean;
@@ -26,16 +29,65 @@ function getRawDbUrl(): string {
 
 export function normalizeImageUrl(url?: string | null): string {
   if (!url) return '';
-  if (url.startsWith('/src/assets/images/')) {
-    return url.replace('/src/assets/images/', '/images/');
+  if (isBlockedImageUrl(url)) return '';
+  return optimizeCloudinaryUrl(url);
+}
+
+function containsBlockedImageData(value: unknown, depth = 0): boolean {
+  if (depth > 8 || value === null || value === undefined) return false;
+  if (typeof value === 'string') {
+    return isBlockedImageUrl(value);
   }
-  return url;
+  if (Array.isArray(value)) {
+    return value.some((item) => containsBlockedImageData(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).some((v) =>
+      containsBlockedImageData(v, depth + 1)
+    );
+  }
+  return false;
+}
+
+export function assertNoBase64InPayload(payload: unknown, contextLabel: string): void {
+  if (containsBlockedImageData(payload)) {
+    throw new Error(
+      `[Neon DB] Penyimpanan data Base64/skema terlarang pada ${contextLabel} diblokir. Gunakan URL HTTPS Cloudinary.`
+    );
+  }
 }
 
 let pool: Pool | null = null;
 let neonConnected = false;
 let schemaInitialized = false;
 let lastNeonError: string | null = null;
+
+function isTransientConnectionError(err: any): boolean {
+  const msg = String(err?.message || err || '').toLowerCase();
+  const code = String(err?.code || '').toUpperCase();
+  return (
+    msg.includes('timeout') ||
+    msg.includes('connection terminated') ||
+    msg.includes('connection ended') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('econnrefused') ||
+    msg.includes('epipe') ||
+    code === '57P01' ||
+    code === '08001' ||
+    code === '08003' ||
+    code === '08006'
+  );
+}
+
+function resetPool() {
+  const old = pool;
+  pool = null;
+  neonConnected = false;
+  if (old) {
+    void old.end().catch(() => {});
+  }
+}
 
 export function isNeonConfigured(): boolean {
   return Boolean(getRawDbUrl());
@@ -56,35 +108,39 @@ export function getPool(): Pool | null {
     const isLocalDb =
       dbUrl.includes('localhost') ||
       dbUrl.includes('127.0.0.1');
+    const isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
     pool = new Pool({
       connectionString: dbUrl,
       ssl: isLocalDb ? false : { rejectUnauthorized: true },
       max: 5,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 25000,
+      idleTimeoutMillis: 20000,
+      connectionTimeoutMillis: 30000,
+      statement_timeout: 30000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10000,
+      allowExitOnIdle: isServerless,
     });
     pool.on('error', (err) => {
       console.error('[Neon DB] Unexpected pool error:', err.message);
       lastNeonError = err.message;
-      neonConnected = false;
+      if (isTransientConnectionError(err)) {
+        resetPool();
+      } else {
+        neonConnected = false;
+      }
     });
   }
   return pool;
 }
 
-export async function initNeonDatabase(): Promise<boolean> {
-  const db = getPool();
-  if (!db) {
-    neonConnected = false;
-    lastNeonError = 'DATABASE_URL not configured';
-    return false;
-  }
-
+async function runSchemaInitOnClient(db: Pool): Promise<void> {
+  const client = await db.connect();
+  let destroyClient = false;
   try {
-    await db.query('SELECT 1');
+    await client.query('SELECT 1');
 
     if (!schemaInitialized) {
-      await db.query(`
+      await client.query(`
       CREATE TABLE IF NOT EXISTS gpc_company_profile (
         id TEXT PRIMARY KEY,
         data JSONB NOT NULL,
@@ -216,16 +272,45 @@ export async function initNeonDatabase(): Promise<boolean> {
     `);
       schemaInitialized = true;
     }
+  } catch (err) {
+    destroyClient = isTransientConnectionError(err);
+    throw err;
+  } finally {
+    client.release(destroyClient);
+  }
+}
 
-    neonConnected = true;
-    lastNeonError = null;
-    return true;
-  } catch (err: any) {
-    lastNeonError = `${err?.code ? `[${err.code}] ` : ''}${err?.message || String(err)}`;
-    console.error('[Neon DB] Initialization failed, using local fallback:', lastNeonError);
+export async function initNeonDatabase(): Promise<boolean> {
+  const firstDb = getPool();
+  if (!firstDb) {
     neonConnected = false;
+    lastNeonError = 'DATABASE_URL not configured';
     return false;
   }
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const db = getPool();
+    if (!db) break;
+    try {
+      await runSchemaInitOnClient(db);
+      neonConnected = true;
+      lastNeonError = null;
+      return true;
+    } catch (err: any) {
+      lastNeonError = `${err?.code ? `[${err.code}] ` : ''}${err?.message || String(err)}`;
+      if (attempt === 1 && isTransientConnectionError(err)) {
+        resetPool();
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      console.error('[Neon DB] Initialization failed, using local fallback:', lastNeonError);
+      neonConnected = false;
+      return false;
+    }
+  }
+
+  neonConnected = false;
+  return false;
 }
 
 function safeParseJson<T>(val: unknown, fallback: T): T {
@@ -251,29 +336,24 @@ export async function loadAllFromNeon(): Promise<{
   adminUsers: NeonAdminUserRow[];
   authHashes: Record<string, string>;
 } | null> {
-  const db = getPool();
-  if (!db || !neonConnected) return null;
+  if (!neonConnected) return null;
 
-  try {
-    const [
-      projectsRes,
-      profileRes,
-      servicesRes,
-      reportsRes,
-      mediaRes,
-      commentsRes,
-      metaRes,
-      adminsRes,
-    ] = await Promise.all([
-      db.query('SELECT * FROM gpc_projects ORDER BY sort_order ASC, created_at DESC'),
-      db.query("SELECT data FROM gpc_company_profile WHERE id = 'main'"),
-      db.query('SELECT * FROM gpc_services ORDER BY order_num ASC'),
-      db.query('SELECT * FROM gpc_reports ORDER BY sort_order ASC, created_at DESC'),
-      db.query('SELECT * FROM gpc_media_images ORDER BY sort_order ASC, created_at DESC'),
-      db.query('SELECT * FROM gpc_comments ORDER BY created_at DESC'),
-      db.query("SELECT value FROM gpc_sync_meta WHERE key = 'sync_meta'"),
-      db.query('SELECT id, email, name, role, status, password_hash, created_at FROM gpc_admin_users ORDER BY created_at ASC'),
-    ]);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const db = getPool();
+    if (!db) return null;
+
+    let client: PoolClient | null = null;
+    let destroyClient = false;
+    try {
+      client = await db.connect();
+      const projectsRes = await client.query('SELECT * FROM gpc_projects ORDER BY sort_order ASC, created_at DESC');
+      const profileRes = await client.query("SELECT data FROM gpc_company_profile WHERE id = 'main'");
+      const servicesRes = await client.query('SELECT * FROM gpc_services ORDER BY order_num ASC');
+      const reportsRes = await client.query('SELECT * FROM gpc_reports ORDER BY sort_order ASC, created_at DESC');
+      const mediaRes = await client.query('SELECT * FROM gpc_media_images ORDER BY sort_order ASC, created_at DESC');
+      const commentsRes = await client.query('SELECT * FROM gpc_comments ORDER BY created_at DESC');
+      const metaRes = await client.query("SELECT value FROM gpc_sync_meta WHERE key = 'sync_meta'");
+      const adminsRes = await client.query('SELECT id, email, name, role, status, password_hash, created_at FROM gpc_admin_users ORDER BY created_at ASC');
 
   const projects = projectsRes.rows.map((r) => ({
     id: r.id,
@@ -382,27 +462,47 @@ export async function loadAllFromNeon(): Promise<{
     }
   }
 
-    lastNeonError = null;
-    return {
-      projects,
-      profile,
-      services,
-      reports,
-      media,
-      comments,
-      syncMeta,
-      adminUsers,
-      authHashes,
-    };
-  } catch (err: any) {
-    lastNeonError = `${err?.code ? `[${err.code}] ` : ''}${err?.message || String(err)}`;
-    console.error('[Neon DB] Error loading data:', lastNeonError);
-    neonConnected = false;
-    return null;
+      lastNeonError = null;
+      return {
+        projects,
+        profile,
+        services,
+        reports,
+        media,
+        comments,
+        syncMeta,
+        adminUsers,
+        authHashes,
+      };
+    } catch (err: any) {
+      lastNeonError = `${err?.code ? `[${err.code}] ` : ''}${err?.message || String(err)}`;
+      destroyClient = isTransientConnectionError(err);
+      if (attempt === 1 && destroyClient) {
+        if (client) {
+          client.release(true);
+          client = null;
+        }
+        resetPool();
+        await new Promise((r) => setTimeout(r, 1000));
+        neonConnected = true;
+        continue;
+      }
+      console.error('[Neon DB] Error loading data:', lastNeonError);
+      neonConnected = false;
+      return null;
+    } finally {
+      if (client) {
+        client.release(destroyClient);
+      }
+    }
   }
+
+  neonConnected = false;
+  return null;
 }
 
 export async function replaceProjectsInNeon(projects: any[]): Promise<void> {
+  assertNoBase64InPayload(projects, 'gpc_projects');
   const db = getPool();
   if (!db || !neonConnected) return;
 
@@ -463,6 +563,7 @@ export async function replaceProjectsInNeon(projects: any[]): Promise<void> {
 }
 
 export async function saveProfileToNeon(profile: any): Promise<void> {
+  assertNoBase64InPayload(profile, 'gpc_company_profile');
   const db = getPool();
   if (!db || !neonConnected || !profile) return;
   try {
@@ -478,6 +579,7 @@ export async function saveProfileToNeon(profile: any): Promise<void> {
 }
 
 export async function replaceServicesInNeon(services: any[]): Promise<void> {
+  assertNoBase64InPayload(services, 'gpc_services');
   const db = getPool();
   if (!db || !neonConnected) return;
 
@@ -517,6 +619,7 @@ export async function replaceServicesInNeon(services: any[]): Promise<void> {
 }
 
 export async function replaceReportsInNeon(reports: any[]): Promise<void> {
+  assertNoBase64InPayload(reports, 'gpc_reports');
   const db = getPool();
   if (!db || !neonConnected) return;
 
@@ -576,6 +679,7 @@ export async function replaceReportsInNeon(reports: any[]): Promise<void> {
 }
 
 export async function replaceMediaInNeon(media: any[]): Promise<void> {
+  assertNoBase64InPayload(media, 'gpc_media_images');
   const db = getPool();
   if (!db || !neonConnected) return;
 
@@ -672,22 +776,13 @@ export async function saveSyncMetaToNeon(meta: NeonSyncMeta): Promise<void> {
 }
 
 export async function saveUploadedImageToNeon(
-  filename: string,
-  mimeType: string,
-  buffer: Buffer
+  _filename: string,
+  _mimeType: string,
+  _buffer: Buffer
 ): Promise<void> {
-  const db = getPool();
-  if (!db || !neonConnected) return;
-  try {
-    await db.query(
-      `INSERT INTO gpc_uploaded_images (filename, mime_type, data, size_bytes)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (filename) DO NOTHING`,
-      [filename, mimeType, buffer, buffer.length]
-    );
-  } catch (err) {
-    console.error('[Neon DB] Error saving uploaded image binary:', err);
-  }
+  throw new Error(
+    '[Neon DB] Penyimpanan file biner ke tabel gpc_uploaded_images dinonaktifkan. Gunakan Cloudinary.'
+  );
 }
 
 export async function getUploadedImageFromNeon(
@@ -828,30 +923,8 @@ export async function seedInitialAdminUsersInNeon(
   }
 }
 
-export async function seedUploadedFilesFromDiskToNeon(uploadsDir: string): Promise<void> {
-  const db = getPool();
-  if (!db || !neonConnected || !fs.existsSync(uploadsDir)) return;
-  try {
-    const files = fs.readdirSync(uploadsDir);
-    for (const fname of files) {
-      const fullPath = path.resolve(uploadsDir, fname);
-      if (!fullPath.startsWith(uploadsDir + path.sep)) continue;
-      if (!fs.statSync(fullPath).isFile()) continue;
-      const ext = path.extname(fname).toLowerCase().replace('.', '');
-      const mimeType =
-        ext === 'png'
-          ? 'image/png'
-          : ext === 'webp'
-          ? 'image/webp'
-          : ext === 'gif'
-          ? 'image/gif'
-          : 'image/jpeg';
-      const buf = fs.readFileSync(fullPath);
-      await saveUploadedImageToNeon(fname, mimeType, buf);
-    }
-  } catch (err) {
-    console.error('[Neon DB] Error migrating disk uploads:', err);
-  }
+export async function seedUploadedFilesFromDiskToNeon(_uploadsDir: string): Promise<void> {
+  // Disabled: binary images are stored exclusively on Cloudinary, never in Neon PostgreSQL.
 }
 
 export async function saveAdminSessionToNeon(

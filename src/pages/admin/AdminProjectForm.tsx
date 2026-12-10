@@ -1,8 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useData } from '../../context/DataContext';
 import { Project, ProjectCategory, ProjectWorkStatus, PublicationStatus } from '../../types/database';
-import { uploadCompressedImage } from '../../utils/imageUploadService';
+import {
+  uploadCompressedImage,
+  validateImageUrlInput,
+  isBlockedImageDataUrl,
+  optimizeCloudinaryUrl,
+} from '../../utils/imageUploadService';
 import { ProjectCardImageSlider } from '../../components/ProjectCardImageSlider';
+import { SafeImage } from '../../components/SafeImage';
 import {
   ArrowLeft,
   Save,
@@ -213,19 +219,24 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
   };
 
   const handleAddGalleryUrl = () => {
-    if (newGalleryUrl.trim()) {
-      const trimmed = newGalleryUrl.trim();
-      setGalleryImages((prev) => {
-        if (prev.includes(trimmed)) return prev;
-        const next = [...prev, trimmed];
-        if (!coverImage) {
-          setCoverImage(trimmed);
-        }
-        return next;
-      });
-      setNewGalleryUrl('');
-      notify('Foto berhasil ditambahkan ke slide galeri!', 'success');
+    const trimmed = newGalleryUrl.trim();
+    if (!trimmed) return;
+    const validation = validateImageUrlInput(trimmed);
+    if (!validation.valid) {
+      notify(validation.error || 'URL gambar tidak valid.', 'error');
+      return;
     }
+    const cleanUrl = validation.normalized;
+    setGalleryImages((prev) => {
+      if (prev.includes(cleanUrl)) return prev;
+      const next = [...prev, cleanUrl];
+      if (!coverImage) {
+        setCoverImage(cleanUrl);
+      }
+      return next;
+    });
+    setNewGalleryUrl('');
+    notify('Foto Cloudinary berhasil ditambahkan ke slide galeri!', 'success');
   };
 
   const handleKeepOnlyCover = () => {
@@ -264,6 +275,19 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
 
     setSaving(true);
     try {
+      const urlFields = [
+        coverImage,
+        beforeImage,
+        progressImage,
+        afterImage,
+        ...galleryImages,
+      ].filter(Boolean);
+      if (urlFields.some((u) => isBlockedImageDataUrl(u))) {
+        notify('Data gambar Base64 tidak diperbolehkan. Gunakan upload Cloudinary atau URL HTTPS.', 'error');
+        setSaving(false);
+        return;
+      }
+
       const projectPayload = {
         title,
         slug: slug || title.toLowerCase().replace(/\s+/g, '-'),
@@ -274,11 +298,11 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
         published_status: publishedStatus,
         short_desc: shortDesc,
         full_desc: fullDesc,
-        cover_image: coverImage,
-        gallery_images: galleryImages,
-        before_image: beforeImage || undefined,
-        progress_image: progressImage || undefined,
-        after_image: afterImage || undefined,
+        cover_image: optimizeCloudinaryUrl(coverImage),
+        gallery_images: galleryImages.map((img) => optimizeCloudinaryUrl(img)).filter(Boolean),
+        before_image: beforeImage ? optimizeCloudinaryUrl(beforeImage) : undefined,
+        progress_image: progressImage ? optimizeCloudinaryUrl(progressImage) : undefined,
+        after_image: afterImage ? optimizeCloudinaryUrl(afterImage) : undefined,
         land_area: landArea || undefined,
         building_area: buildingArea || undefined,
         client_type: clientType || undefined,
@@ -588,10 +612,9 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
                 <div className="relative aspect-[16/9] sm:aspect-[4/3] rounded-lg overflow-hidden border border-[#D4AF37]/50 bg-neutral-900 shadow-md">
                   {coverImage ? (
-                    <img
+                    <SafeImage
                       src={coverImage}
                       alt="Sampul Utama"
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -609,7 +632,7 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                   <label className="block w-full py-2.5 px-4 bg-[#1F1F1F] hover:bg-[#2A2A2A] border border-[#D4AF37]/40 text-[#F5D76E] rounded-lg cursor-pointer text-center font-bold text-xs transition-all shadow-md">
                     <div className="flex items-center justify-center gap-2">
                       <Upload className="w-4 h-4" />
-                      <span>Ganti / Unggah Foto Sampul dari File</span>
+                      <span>Unggah Foto Sampul Baru ke Cloudinary</span>
                     </div>
                     <input
                       type="file"
@@ -621,17 +644,22 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
 
                   <div className="space-y-1">
                     <label className="block text-[11px] text-neutral-400">
-                      Atau tempel link URL foto langsung:
+                      Atau tempel URL gambar Cloudinary yang sudah ada:
                     </label>
                     <input
                       type="text"
-                      placeholder="https://... atau path gambar"
+                      placeholder="https://res.cloudinary.com/... atau path gambar"
                       value={coverImage}
                       onChange={(e) => {
                         const val = e.target.value;
-                        setCoverImage(val);
-                        if (val.trim()) {
-                          setGalleryImages((prev) => [val.trim(), ...prev.filter((i) => i !== val.trim())]);
+                        if (isBlockedImageDataUrl(val)) {
+                          notify('Data Base64 tidak diperbolehkan. Gunakan unggahan Cloudinary atau URL HTTPS.', 'error');
+                          return;
+                        }
+                        const clean = optimizeCloudinaryUrl(val);
+                        setCoverImage(val.trim() ? clean || val : '');
+                        if (clean) {
+                          setGalleryImages((prev) => [clean, ...prev.filter((i) => i !== clean)]);
                         }
                       }}
                       className="w-full px-3 py-2 bg-[#121212] border border-neutral-700 rounded text-neutral-200 text-xs focus:outline-none focus:border-[#D4AF37]"
@@ -727,10 +755,9 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                           isCover ? 'border-[#F5D76E] ring-2 ring-[#D4AF37]/50' : 'border-neutral-800'
                         }`}
                       >
-                        <img
+                        <SafeImage
                           src={img}
                           alt={`Slide ${idx + 1}`}
-                          referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
 
@@ -856,10 +883,9 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                   </div>
                   <div className="aspect-[4/3] rounded bg-neutral-900 border border-neutral-800 overflow-hidden relative">
                     {beforeImage ? (
-                      <img
+                      <SafeImage
                         src={beforeImage}
                         alt="Sebelum"
-                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     ) : (
@@ -869,7 +895,7 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                     )}
                   </div>
                   <label className="block text-center py-1.5 bg-[#1C1C1C] border border-neutral-700 hover:border-[#D4AF37] rounded text-[11px] text-[#F5D76E] cursor-pointer">
-                    <span>Pilih / Ganti File</span>
+                    <span>Unggah File ke Cloudinary</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -877,6 +903,20 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                       className="hidden"
                     />
                   </label>
+                  <input
+                    type="text"
+                    placeholder="Atau tempel URL Cloudinary..."
+                    value={beforeImage}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (isBlockedImageDataUrl(val)) {
+                        notify('Data Base64 tidak diperbolehkan. Gunakan URL Cloudinary.', 'error');
+                        return;
+                      }
+                      setBeforeImage(val.trim() ? optimizeCloudinaryUrl(val) || val : '');
+                    }}
+                    className="w-full px-2.5 py-1.5 bg-[#121212] border border-neutral-700 rounded text-neutral-200 text-[11px] focus:outline-none focus:border-[#D4AF37]"
+                  />
                 </div>
 
                 {/* Progress */}
@@ -896,10 +936,9 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                   </div>
                   <div className="aspect-[4/3] rounded bg-neutral-900 border border-neutral-800 overflow-hidden relative">
                     {progressImage ? (
-                      <img
+                      <SafeImage
                         src={progressImage}
                         alt="Progres"
-                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     ) : (
@@ -909,7 +948,7 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                     )}
                   </div>
                   <label className="block text-center py-1.5 bg-[#1C1C1C] border border-neutral-700 hover:border-[#D4AF37] rounded text-[11px] text-[#F5D76E] cursor-pointer">
-                    <span>Pilih / Ganti File</span>
+                    <span>Unggah File ke Cloudinary</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -917,6 +956,20 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                       className="hidden"
                     />
                   </label>
+                  <input
+                    type="text"
+                    placeholder="Atau tempel URL Cloudinary..."
+                    value={progressImage}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (isBlockedImageDataUrl(val)) {
+                        notify('Data Base64 tidak diperbolehkan. Gunakan URL Cloudinary.', 'error');
+                        return;
+                      }
+                      setProgressImage(val.trim() ? optimizeCloudinaryUrl(val) || val : '');
+                    }}
+                    className="w-full px-2.5 py-1.5 bg-[#121212] border border-neutral-700 rounded text-neutral-200 text-[11px] focus:outline-none focus:border-[#D4AF37]"
+                  />
                 </div>
 
                 {/* After */}
@@ -936,10 +989,9 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                   </div>
                   <div className="aspect-[4/3] rounded bg-neutral-900 border border-neutral-800 overflow-hidden relative">
                     {afterImage ? (
-                      <img
+                      <SafeImage
                         src={afterImage}
                         alt="Selesai"
-                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     ) : (
@@ -949,7 +1001,7 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                     )}
                   </div>
                   <label className="block text-center py-1.5 bg-[#1C1C1C] border border-neutral-700 hover:border-[#D4AF37] rounded text-[11px] text-[#F5D76E] cursor-pointer">
-                    <span>Pilih / Ganti File</span>
+                    <span>Unggah File ke Cloudinary</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -957,6 +1009,20 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
                       className="hidden"
                     />
                   </label>
+                  <input
+                    type="text"
+                    placeholder="Atau tempel URL Cloudinary..."
+                    value={afterImage}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (isBlockedImageDataUrl(val)) {
+                        notify('Data Base64 tidak diperbolehkan. Gunakan URL Cloudinary.', 'error');
+                        return;
+                      }
+                      setAfterImage(val.trim() ? optimizeCloudinaryUrl(val) || val : '');
+                    }}
+                    className="w-full px-2.5 py-1.5 bg-[#121212] border border-neutral-700 rounded text-neutral-200 text-[11px] focus:outline-none focus:border-[#D4AF37]"
+                  />
                 </div>
               </div>
             </div>
@@ -1021,10 +1087,9 @@ export const AdminProjectForm: React.FC<AdminProjectFormProps> = ({
             <div className="rounded-lg overflow-hidden bg-[#141414] border border-neutral-800 shadow-xl">
               <div className="relative aspect-[4/3] w-full bg-neutral-900">
                 {coverImage ? (
-                  <img
+                  <SafeImage
                     src={coverImage}
                     alt="Pratinjau Sampul"
-                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                 ) : (

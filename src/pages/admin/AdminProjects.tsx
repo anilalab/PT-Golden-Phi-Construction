@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useData } from '../../context/DataContext';
 import { Project } from '../../types/database';
 import { OwnerPhotoManagerModal } from '../../components/OwnerPhotoManagerModal';
+import { SafeImage } from '../../components/SafeImage';
 import {
   Plus,
   Search,
@@ -176,10 +177,9 @@ export const AdminProjects: React.FC<AdminProjectsProps> = ({
                 {/* Top: Image Thumbnail + Title + Status */}
                 <div className="flex items-start gap-3">
                   <div className="relative w-20 h-16 shrink-0 rounded-lg overflow-hidden border border-neutral-700 bg-neutral-900">
-                    <img
+                    <SafeImage
                       src={p.cover_image}
                       alt={p.title}
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                     <div className="absolute bottom-0 right-0 bg-black/80 px-1 py-0.5 text-[9px] font-mono text-[#F5D76E] rounded-tl">
@@ -322,10 +322,9 @@ export const AdminProjects: React.FC<AdminProjectsProps> = ({
                 filtered.map((p) => (
                   <tr key={p.id} className="hover:bg-[#151515] transition-colors">
                     <td className="px-4 py-3.5">
-                      <img
+                      <SafeImage
                         src={p.cover_image}
                         alt={p.title}
-                        referrerPolicy="no-referrer"
                         className="w-14 h-10 object-cover rounded border border-neutral-800"
                       />
                     </td>

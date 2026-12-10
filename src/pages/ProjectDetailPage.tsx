@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useData } from '../context/DataContext';
 import { ImageLightbox } from '../components/ImageLightbox';
+import { SafeImage } from '../components/SafeImage';
 import { RealtimeCommentsSection } from '../components/RealtimeCommentsSection';
 import {
   ArrowLeft,
@@ -97,10 +98,9 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
         {/* Hero Interactive Photo Slider Frame */}
         <div className="space-y-3">
           <div className="relative aspect-[16/9] w-full rounded-2xl overflow-hidden border border-[#D4AF37]/50 shadow-2xl bg-neutral-900 group select-none">
-            <img
+            <SafeImage
               src={galleryList[safeActiveIndex] || project.cover_image}
               alt={`${project.title} - Foto ${safeActiveIndex + 1}`}
-              referrerPolicy="no-referrer"
               className="w-full h-full object-cover transition-all duration-300"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/30 pointer-events-none" />
@@ -191,10 +191,9 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                     }`}
                     title={`Lihat Slide Foto ${idx + 1}`}
                   >
-                    <img
+                    <SafeImage
                       src={thumb}
                       alt={`Thumbnail ${idx + 1}`}
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                     <div className="absolute bottom-0.5 right-1 text-[9px] font-mono font-bold text-neutral-200 bg-black/70 px-1 rounded">
@@ -316,10 +315,9 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                     01. Sebelum Renovasi / Pra-Konstruksi
                   </div>
                   <div className="aspect-[4/3] rounded-lg overflow-hidden border border-neutral-800 bg-neutral-900">
-                    <img
+                    <SafeImage
                       src={project.before_image}
                       alt="Sebelum Pengerjaan"
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -332,10 +330,9 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                     02. Tahap Pengerjaan Struktur
                   </div>
                   <div className="aspect-[4/3] rounded-lg overflow-hidden border border-[#D4AF37]/40 bg-neutral-900">
-                    <img
+                    <SafeImage
                       src={project.progress_image}
                       alt="Progres Konstruksi"
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -348,10 +345,9 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                     03. Hasil Selesai (Serah Terima Kunci)
                   </div>
                   <div className="aspect-[4/3] rounded-lg overflow-hidden border border-[#D4AF37] bg-neutral-900 shadow-lg">
-                    <img
+                    <SafeImage
                       src={project.after_image}
                       alt="Hasil Akhir Konstruksi"
-                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -382,10 +378,9 @@ export const ProjectDetailPage: React.FC<ProjectDetailPageProps> = ({
                 onClick={() => handleOpenPhoto(idx)}
                 className="group cursor-pointer relative aspect-[4/3] rounded-lg overflow-hidden border border-neutral-800 hover:border-[#D4AF37] transition-all bg-neutral-900 shadow-md"
               >
-                <img
+                <SafeImage
                   src={img}
                   alt={`${project.title} - Foto ${idx + 1}`}
-                  referrerPolicy="no-referrer"
                   className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                 />
                 <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
