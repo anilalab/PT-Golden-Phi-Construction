@@ -61,55 +61,6 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             </div>
           </div>
 
-          {/* Column 3: Navigasi & Layanan */}
-          <div className="space-y-3">
-            <div className="text-xs font-bold uppercase tracking-wider text-[#F5D76E]">
-              Menu Navigasi
-            </div>
-            <ul className="space-y-2 text-xs">
-              <li>
-                <button
-                  onClick={() => onNavigate('beranda')}
-                  className="hover:text-[#F5D76E] transition-colors"
-                >
-                  Beranda
-                </button>
-              </li>
-              <li>
-                <button
-                  onClick={() => onNavigate('tentang')}
-                  className="hover:text-[#F5D76E] transition-colors"
-                >
-                  Profil & Sejarah Perusahaan
-                </button>
-              </li>
-              <li>
-                <button
-                  onClick={() => onNavigate('portofolio')}
-                  className="hover:text-[#F5D76E] transition-colors"
-                >
-                  Galeri Proyek Rumah
-                </button>
-              </li>
-              <li>
-                <button
-                  onClick={() => onNavigate('layanan')}
-                  className="hover:text-[#F5D76E] transition-colors"
-                >
-                  Layanan Rancang Bangun
-                </button>
-              </li>
-              <li>
-                <button
-                  onClick={() => onNavigate('kontak')}
-                  className="hover:text-[#F5D76E] transition-colors"
-                >
-                  Hubungi Kantor GPC
-                </button>
-              </li>
-            </ul>
-          </div>
-
           {/* Column 4: Kontak & Alamat Kantor */}
           <div className="space-y-3">
             <div className="text-xs font-bold uppercase tracking-wider text-[#F5D76E]">
